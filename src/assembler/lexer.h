@@ -36,6 +36,7 @@ class Lexer
     size_t pos_;                 ///< The current position within the current line.
 
     std::vector<Token> tokens_; ///< A list of tokens generated during the lexing process.
+    std::vector<std::string> source_lines_; ///< Every line read, in order (line N at N-1).
 
     /**
      * @brief Skips whitespace characters (spaces, tabs, etc.) in the input.
@@ -150,6 +151,15 @@ class Lexer
      * @return A vector containing all the tokens.
      */
     std::vector<Token> getTokenList();
+
+    /**
+     * @brief The source lines read by getTokenList(), line N at index N-1.
+     *
+     * Lets the parser quote the offending line in a diagnostic without
+     * re-reading a file, which an in-memory stream does not have
+     * (known_issues 69).
+     */
+    const std::vector<std::string> &getSourceLines() const;
 };
 }//namespace Atlas
 #endif // LEXER_H

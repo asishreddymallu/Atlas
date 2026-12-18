@@ -138,10 +138,19 @@ class Parser
   private:
     std::string filename_;               ///< The filename being parsed.
     std::vector<Token> tokens_;          ///< The list of tokens to parse.
+    std::vector<std::string> source_lines_; ///< The source, line N at N-1; empty = read filename_.
     size_t pos_ = 0;                     ///< The current position in the token list.
     unsigned int instruction_index_ = 0; ///< The current instruction index.
 
     ErrorTracker errors_; ///< The error tracker instance.
+
+    /**
+     * @brief The text of source line `line_number` (1-based), for quoting in a diagnostic.
+     *
+     * Uses the lexed lines when the parser was given them; otherwise reads
+     * filename_. Never throws: a line it cannot get is "" (known_issues 69).
+     */
+    std::string sourceLine(unsigned int line_number) const;
 
     std::vector<std::variant<uint8_t, uint16_t, uint32_t, uint64_t, std::string, float, double>>
         data_buffer_; ///< The buffer for data directives.
@@ -244,6 +253,16 @@ class Parser
      */
     explicit Parser(std::string filename, const std::vector<Token> &tokens)
         : filename_(std::move(filename)), tokens_(tokens)
+    {
+    }
+
+    /**
+     * @brief Constructs a Parser that quotes diagnostics from `source_lines`.
+     * @param source_lines The lexed source, line N at index N-1 (Lexer::getSourceLines()).
+     */
+    Parser(std::string filename, const std::vector<Token> &tokens,
+           std::vector<std::string> source_lines)
+        : filename_(std::move(filename)), tokens_(tokens), source_lines_(std::move(source_lines))
     {
     }
 

@@ -149,9 +149,9 @@ std::string programFor(const std::string &mnemonic, const std::string &operands)
            (operands.empty() ? "" : " " + operands) + "\n";
 }
 
-/// The file overload: the stream one opens a globals path for some
-/// instructions (branches, jal) and throws "Could not open the file"
-/// before any of them reach the profiler.
+/// The file overload, the one the app calls. (The stream overload used to
+/// throw "Could not open the file" for any line the parser rejected,
+/// known_issues 69.)
 AssembledProgram assembleText(const std::string &text)
 {
     static QTemporaryDir dir;

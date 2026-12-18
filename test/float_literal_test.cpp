@@ -59,8 +59,9 @@ std::string hex(uint64_t value, int digits)
 }
 
 /// Assembles one `.double`/`.float` directive and returns the whole program.
-/// Writes a real file because assemble(path) is what the app calls, and the
-/// stream overload reports parse errors as "Could not open the file".
+/// Writes a real file because assemble(path) is what the app calls. (The
+/// stream overload used to report parse errors as "Could not open the file",
+/// known_issues 69; stream_parse_error_test.cpp covers it now.)
 AssembledProgram assembleDirective(const QTemporaryDir &dir, const char *directive,
                                    const std::string &literal, int serial)
 {
