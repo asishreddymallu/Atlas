@@ -704,19 +704,17 @@
     },
     "fmv.x.s": {
       "ext": "F",
-      "category": "unsupported-name",
-      "support": "unsupported",
-      "useInstead": "fmv.x.w",
-      "reason": "The lexer does not accept this name ('Unexpected token'). The assembler accepts fmv.x.w.",
-      "summary": "Not accepted by this assembler. Write fmv.x.w."
+      "category": "float-move",
+      "format": "fmv.x.s rd, fs1",
+      "summary": "Old name of fmv.x.w; assembles to the same instruction",
+      "example": "fmv.x.s x5, f1"
     },
     "fmv.s.x": {
       "ext": "F",
-      "category": "unsupported-name",
-      "support": "unsupported",
-      "useInstead": "fmv.w.x",
-      "reason": "The lexer does not accept this name ('Unexpected token'). The assembler accepts fmv.w.x.",
-      "summary": "Not accepted by this assembler. Write fmv.w.x."
+      "category": "float-move",
+      "format": "fmv.s.x fd, rs1",
+      "summary": "Old name of fmv.w.x; assembles to the same instruction",
+      "example": "fmv.s.x f1, x5"
     },
     "mv.x.s": {
       "ext": "F",

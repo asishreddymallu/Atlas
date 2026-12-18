@@ -186,8 +186,7 @@ TEST_P(ProfilerInstructionType, HasAProfilerType)
     // Listed in the assembler's tables but rejected by its parser
     // (known_issues 141), so they never reach the profiler. Pinned here: if
     // one starts to assemble, this fails, and it has to earn a type below.
-    static const std::set<std::string> kListedButRejected = {"fence", "fence_i", "fmv.s.x",
-                                                             "fmv.x.s"};
+    static const std::set<std::string> kListedButRejected = {"fence", "fence_i"};
     if (kListedButRejected.count(mnemonic))
     {
         EXPECT_ANY_THROW(assembleText(programFor(mnemonic, operands)))

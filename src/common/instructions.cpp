@@ -370,6 +370,7 @@ static const std::unordered_set<std::string> valid_instructions = {
     "fdiv.s", "fsqrt.s", "fsgnj.s", "fsgnjn.s", "fsgnjx.s", "fmin.s", "fmax.s", "fcvt.w.s",
     "fcvt.wu.s", "fmv.x.w", "feq.s", "flt.s", "fle.s", "fclass.s", "fcvt.s.w", "fcvt.s.wu",
     "fmv.w.x", "fcvt.l.s", "fcvt.lu.s", "fcvt.s.l", "fcvt.s.lu",
+    "fmv.x.s", "fmv.s.x", // old names of fmv.x.w / fmv.w.x (known_issues 54)
 
     // RV64D
     "fld", "fsd", "fmadd.d", "fmsub.d", "fnmsub.d", "fnmadd.d", "fadd.d", "fsub.d", "fmul.d",
@@ -928,6 +929,9 @@ std::unordered_map<std::string, std::vector<SyntaxType>> instruction_syntax_map 
                                             // from an f (floating-point) register into an x
                                             // (integer) register without conversion
     {"fmv.w.x", {SyntaxType::O_FPR_C_GPR}}, // f[n][0:31] to x[m][0:31],
+    // Old names, recorded as fmv.x.w / fmv.w.x by the parser (known_issues 54).
+    {"fmv.x.s", {SyntaxType::O_GPR_C_FPR}},
+    {"fmv.s.x", {SyntaxType::O_FPR_C_GPR}},
 
     {"fcvt.w.s", {SyntaxType::O_GPR_C_FPR, SyntaxType::O_GPR_C_FPR_C_RM}},  // f32->int32
     {"fcvt.wu.s", {SyntaxType::O_GPR_C_FPR, SyntaxType::O_GPR_C_FPR_C_RM}}, // f32->uint32
@@ -1392,6 +1396,18 @@ InstructionType getInstructionType(const std::string &instruction)
 /*TODO
 remove this ugly function we will store the original instruction line in ICUnit during parsing
 and use it in the proccessor ui*/
+std::string canonicalMnemonic(const std::string &mnemonic)
+{
+    // Old spellings the assembler accepts, mapped to the instruction they
+    // assemble as. Nothing past the parser sees the old name.
+    static const std::unordered_map<std::string, std::string> kAliases = {
+        {"fmv.x.s", "fmv.x.w"},
+        {"fmv.s.x", "fmv.w.x"},
+    };
+    const auto it = kAliases.find(mnemonic);
+    return it == kAliases.end() ? mnemonic : it->second;
+}
+
 bool isEcall(uint32_t instruction)
 {
     return (instruction & 0b1111111) == 0b1110011 && ((instruction >> 12) & 0b111) == 0 &&

@@ -519,6 +519,10 @@ bool isDInstruction(const uint32_t &instruction);
 /// (known_issues 120).
 bool isEcall(uint32_t instruction);
 
+/// The instruction an accepted alternative spelling assembles as, e.g.
+/// fmv.x.s -> fmv.x.w (known_issues 54); any other mnemonic unchanged.
+std::string canonicalMnemonic(const std::string &mnemonic);
+
 /**
  * @brief True when this instruction reads an INTEGER register as rs1.
  *

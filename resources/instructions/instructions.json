@@ -103,6 +103,8 @@
         "fcvt.s.lu",
         "fmv.x.w",
         "fmv.w.x",
+        "fmv.x.s",
+        "fmv.s.x",
         "feq.s",
         "flt.s",
         "fle.s",
