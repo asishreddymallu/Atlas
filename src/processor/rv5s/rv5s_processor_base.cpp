@@ -700,11 +700,15 @@ void RV5StageVM_Base::pipeline_writeback()
     }
 
     // ecall and ebreak (SYSTEM, funct3 0 - the same test rvss uses). They
-    // write no register; the service is the whole of what they do.
+    // write no register. An ecall is served (and flushes); an ebreak retires
+    // as a no-op, with no service and no flush (known_issues 120).
     if ((mem_wb_reg_.instruction & 0b1111111) == 0b1110011 &&
         ((mem_wb_reg_.instruction >> 12) & 0b111) == 0b000)
     {
-        serve_syscall_at_writeback();
+        if (instruction_set::isEcall(mem_wb_reg_.instruction))
+        {
+            serve_syscall_at_writeback();
+        }
         return;
     }
 
@@ -1350,7 +1354,10 @@ RedirectKind wbRedirect(const MEM_WB_Register &wb)
 {
     if (wb.pc == INVALID_PC || (wb.instruction & 0b1111111) != 0b1110011)
         return RedirectKind::None;
-    return ((wb.instruction >> 12) & 0b111) == 0 ? RedirectKind::Ecall : RedirectKind::Csr;
+    if (((wb.instruction >> 12) & 0b111) != 0)
+        return RedirectKind::Csr;
+    // An ebreak is not served and flushes nothing (known_issues 120).
+    return instruction_set::isEcall(wb.instruction) ? RedirectKind::Ecall : RedirectKind::None;
 }
 } // namespace
 

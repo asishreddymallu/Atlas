@@ -6512,3 +6512,32 @@ Profiler tab has no cache rows, the CLI (`cli/`) prints no cache
 statistics, and no dump or export (`vm_state/*.json`, the trace JSON)
 carries the hit rate. Any future display, CLI line or export of it must
 multiply by 100 if it adds a "%".
+
+---
+
+## 161. rvss overwrites `VM_EXIT` after an exit ecall
+
+**Open, for Phase 1b (`fix/runtime`).** An `ecall` with a7 = 10 sets
+`output_status_ = "VM_EXIT"` and `exit_cycle_` in `ServeSyscall`
+(`processor_base.cpp:652`, `:660`). The exit itself works on rvss: the
+program stops and the instruction after the ecall never runs.
+
+But rvss then finishes the step and sets the status from the PC alone,
+replacing `VM_EXIT`:
+- `DebugRun`: `rvss_processor.cpp:952-961` writes `VM_STEP_COMPLETED`, or
+  `VM_LAST_INSTRUCTION_STEPPED` at the end of the text.
+- `Step`: the same pair at `:1015-1024`.
+
+The four rv5s models keep `VM_EXIT`.
+
+**Measured** in Phase 1a (`test/ebreak_test.cpp`, first version): `li a7, 10;
+li a0, 3; ecall; addi x5, x0, 7` gives x5 = 0 on all five models, but
+`output_status_` is `VM_STEP_COMPLETED` on rvss and `VM_EXIT` on h_f, h_nf,
+nh_f and nh_nf.
+
+Who is exposed: anything that reads `output_status_` to learn that the
+program exited. On rvss it cannot tell an exit from an ordinary step. The
+test checks `exit_cycle_.has_value()` instead, which is right on all five.
+
+Fix idea: leave the status alone in those two branches when the step was
+served as an exit (`exit_cycle_` set during the step).

@@ -52,7 +52,7 @@ std::unordered_map<Instruction, InstructionEncoding> instruction_encoding_map = 
     {Instruction::kremuw, {0b0111011, -1, 0b111, -1, -1, 0b0000001}},
 
     {Instruction::kecall, {0b1110011, -1, 0b000, -1, -1, 0b0000000}},
-    {Instruction::kebreak, {0b1110011, -1, 0b001, -1, -1, 0b0000000}},
+    {Instruction::kebreak, {0b1110011, -1, 0b000, -1, -1, 0b0000000}}, // imm 1 (known_issues 120)
 
     {Instruction::kslli, {0b0010011, -1, 0b001, -1, -1, 0b0000000}},
     {Instruction::ksrli, {0b0010011, -1, 0b101, -1, -1, 0b0000000}},
@@ -575,8 +575,10 @@ std::unordered_map<std::string, I1TypeInstructionEncoding> I1_type_instruction_e
 };
 
 std::unordered_map<std::string, I3TypeInstructionEncoding> I3_type_instruction_encoding_map = {
-    {"ecall", {0b1110011, 0b000, 0b0000000}},  // O
-    {"ebreak", {0b1110011, 0b001, 0b0000000}}, // O
+    // funct12 (bits 31:20) is what tells them apart: ebreak is 0x00100073,
+    // not funct3 001, which is csrrw (known_issues 120).
+    {"ecall", {0b1110011, 0b000, 0b000000000000}},  // O
+    {"ebreak", {0b1110011, 0b000, 0b000000000001}}, // O
 };
 
 std::unordered_map<std::string, I2TypeInstructionEncoding> I2_type_instruction_encoding_map = {
@@ -1390,6 +1392,12 @@ InstructionType getInstructionType(const std::string &instruction)
 /*TODO
 remove this ugly function we will store the original instruction line in ICUnit during parsing
 and use it in the proccessor ui*/
+bool isEcall(uint32_t instruction)
+{
+    return (instruction & 0b1111111) == 0b1110011 && ((instruction >> 12) & 0b111) == 0 &&
+           (instruction >> 20) == 0;
+}
+
 std::string disassemble(uint32_t instruction)
 {
     if (instruction == 0 || instruction == 0x13)

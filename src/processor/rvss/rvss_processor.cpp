@@ -199,9 +199,13 @@ void RVSSProcessor::Execute()
     uint8_t opcode = current_instruction_ & 0b1111111;
     uint8_t funct3 = (current_instruction_ >> 12) & 0b111;
 
+    // SYSTEM, funct3 0: ecall is served; ebreak retires as a no-op (known_issues 120).
     if (opcode == 0b1110011 && funct3 == 0b000)
     {
-        HandleSyscall();
+        if (instruction_set::isEcall(current_instruction_))
+        {
+            HandleSyscall();
+        }
         return;
     }
 
