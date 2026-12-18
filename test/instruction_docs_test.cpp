@@ -434,7 +434,10 @@ TEST(InstructionDocs, TheSupportFlagMatchesWhatTheAssemblerDoes)
         std::cerr << "    [ FAIL  ] " << n.toStdString() << "\n";
 
     EXPECT_GT(supportedChecked, 0);
-    EXPECT_GT(unsupportedChecked, 0);
+    // unsupportedChecked may be 0: fence and fence_i were the only
+    // unsupported entries with an example, and both assemble since Phase 1a
+    // (known_issues 55, 141). The unsupported names without an example are
+    // still checked by (b) and (d).
     EXPECT_TRUE(brokenButUnmarked.isEmpty())
         << brokenButUnmarked.size()
         << " entry/entries are not marked unsupported but do not assemble; names above";

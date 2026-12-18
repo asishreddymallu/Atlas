@@ -520,7 +520,8 @@ bool isDInstruction(const uint32_t &instruction);
 bool isEcall(uint32_t instruction);
 
 /// The instruction an accepted alternative spelling assembles as, e.g.
-/// fmv.x.s -> fmv.x.w (known_issues 54); any other mnemonic unchanged.
+/// fmv.x.s -> fmv.x.w (known_issues 54), fence_i -> fence.i (55); any other
+/// mnemonic unchanged.
 std::string canonicalMnemonic(const std::string &mnemonic);
 
 /**

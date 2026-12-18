@@ -360,7 +360,7 @@ static const std::unordered_set<std::string> valid_instructions = {
 
     "la", "nop", "li", "mv", "not", "neg", "negw", "sext.w", "seqz", "snez", "sltz", "sgtz", "beqz",
     "bnez", "blez", "bgez", "bltz", "bgtz", "bgt", "ble", "bgtu", "bleu", "j", "jr", "ret", "call",
-    "tail", "fence", "fence_i", "csrr", "csrw", "csrs", "csrc", "csrwi", "csrsi", "csrci",
+    "tail", "fence", "fence.i", "fence_i", "csrr", "csrw", "csrs", "csrc", "csrwi", "csrsi", "csrci",
 
     "mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu", "mulw", "divw", "divuw", "remw",
     "remuw",
@@ -430,7 +430,10 @@ static const std::unordered_set<std::string> I1TypeInstructions = {
 static const std::unordered_set<std::string> I2TypeInstructions = {"slli",  "srli",  "srai",
                                                                    "slliw", "srliw", "sraiw"};
 
-static const std::unordered_set<std::string> I3TypeInstructions = {"ecall", "ebreak"};
+// fence and fence.i are encoded here too: like ecall/ebreak they have no
+// register operands, only opcode, funct3 and funct12 (known_issues 55, 141).
+static const std::unordered_set<std::string> I3TypeInstructions = {"ecall", "ebreak", "fence",
+                                                                   "fence.i"};
 
 static const std::unordered_set<std::string> STypeInstructions = {"sb", "sh", "sw", "sd"};
 
@@ -580,6 +583,10 @@ std::unordered_map<std::string, I3TypeInstructionEncoding> I3_type_instruction_e
     // not funct3 001, which is csrrw (known_issues 120).
     {"ecall", {0b1110011, 0b000, 0b000000000000}},  // O
     {"ebreak", {0b1110011, 0b000, 0b000000000001}}, // O
+    // fence: fm 0000, pred = succ = iorw (0x0FF0000F). Explicit pred/succ
+    // operands are not supported yet. fence.i: 0x0000100F (Zifencei).
+    {"fence", {0b0001111, 0b000, 0b000011111111}},   // O
+    {"fence.i", {0b0001111, 0b001, 0b000000000000}}, // O
 };
 
 std::unordered_map<std::string, I2TypeInstructionEncoding> I2_type_instruction_encoding_map = {
@@ -839,7 +846,8 @@ std::unordered_map<std::string, std::vector<SyntaxType>> instruction_syntax_map 
     {"csrrci", {SyntaxType::O_GPR_C_CSR_C_I}},
 
     {"fence", {SyntaxType::O}},
-    {"fence_i", {SyntaxType::O}},
+    {"fence.i", {SyntaxType::O}},
+    {"fence_i", {SyntaxType::O}}, // recorded as fence.i by parse_O
 
     ///////////////////////////////////////////////////////////////////////////////////
 
@@ -870,8 +878,6 @@ std::unordered_map<std::string, std::vector<SyntaxType>> instruction_syntax_map 
     {"ret", {SyntaxType::PSEUDO}},
     {"call", {SyntaxType::PSEUDO}},
     {"tail", {SyntaxType::PSEUDO}},
-    {"fence", {SyntaxType::PSEUDO}},
-    {"fence_i", {SyntaxType::PSEUDO}},
     {"csrr", {SyntaxType::PSEUDO}},
     {"csrw", {SyntaxType::PSEUDO}},
     {"csrs", {SyntaxType::PSEUDO}},
@@ -1297,7 +1303,9 @@ std::string getExpectedSyntaxes(const std::string &opcode)
         {"csrwi", "csrwi <csr>, <0..31>"},
         {"csrsi", "csrsi <csr>, <0..31>"},
         {"csrci", "csrci <csr>, <0..31>"},
-        {"fence", "fence"}};
+        {"fence", "fence (explicit pred/succ operands, e.g. fence rw, rw, are not supported yet)"},
+        {"fence.i", "fence.i"},
+        {"fence_i", "fence_i"}};
 
     auto opcodeIt = opcodeSyntaxMap.find(opcode);
     if (opcodeIt != opcodeSyntaxMap.end())
@@ -1403,6 +1411,7 @@ std::string canonicalMnemonic(const std::string &mnemonic)
     static const std::unordered_map<std::string, std::string> kAliases = {
         {"fmv.x.s", "fmv.x.w"},
         {"fmv.s.x", "fmv.w.x"},
+        {"fence_i", "fence.i"}, // the spelling the tables used (known_issues 55)
     };
     const auto it = kAliases.find(mnemonic);
     return it == kAliases.end() ? mnemonic : it->second;

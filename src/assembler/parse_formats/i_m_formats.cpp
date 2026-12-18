@@ -19,7 +19,7 @@ bool Parser::parse_O()
         peekToken(1).line_number != currentToken().line_number)
     {
         ICUnit block;
-        block.setOpcode(currentToken().value);
+        block.setOpcode(instruction_set::canonicalMnemonic(currentToken().value));
         block.setLineNumber(currentToken().line_number);
         block.setInstructionIndex(instruction_index_);
         skipCurrentLine();

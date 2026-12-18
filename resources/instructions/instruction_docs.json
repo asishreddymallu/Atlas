@@ -266,9 +266,7 @@
       "category": "system",
       "format": "fence",
       "summary": "Order memory accesses before the fence against those after it",
-      "example": "fence",
-      "support": "unsupported",
-      "reason": "Parses, but the code generator has no encoding for it and throws 'Invalid instruction type'."
+      "example": "fence"
     },
     "ecall": {
       "ext": "RV32I",
@@ -1421,14 +1419,19 @@
       "summary": "rd = a one-hot mask saying what kind of number fs1 is",
       "example": "fclass.d x5, f1"
     },
+    "fence.i": {
+      "ext": "Zifencei",
+      "category": "system",
+      "format": "fence.i",
+      "summary": "Synchronise the instruction stream with earlier stores",
+      "example": "fence.i"
+    },
     "fence_i": {
       "ext": "Zifencei",
       "category": "system",
       "format": "fence_i",
-      "summary": "Synchronise the instruction stream with earlier stores",
-      "example": "fence_i",
-      "support": "unsupported",
-      "reason": "Parses, but the code generator has no encoding for it ('Invalid instruction type'). Note the underscore: RISC-V spells it fence.i."
+      "summary": "Older spelling of fence.i; assembles to the same instruction",
+      "example": "fence_i"
     },
     "csrr": {
       "ext": "pseudo",
