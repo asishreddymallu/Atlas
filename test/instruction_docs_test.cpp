@@ -323,6 +323,22 @@ bool isUnsupported(const QJsonObject &entry)
 {
     return entry.value("support").toString() == QLatin1String("unsupported");
 }
+
+/// The example the support-flag test assembles for `name`: its own, or, for
+/// an unsupported entry without one, the useInstead entry's example with the
+/// mnemonic swapped back (sqrt.s borrows "fsqrt.s f1, f2" as "sqrt.s f1, f2").
+QString exampleToCheck(const QJsonObject &docs, const QString &name)
+{
+    const QJsonObject entry = docs.value(name).toObject();
+    const QString own = entry.value("example").toString();
+    if (!own.isEmpty() || !isUnsupported(entry))
+        return own;
+    const QString instead = entry.value("useInstead").toString();
+    const QString borrowed = docs.value(instead).toObject().value("example").toString();
+    if (instead.isEmpty() || !borrowed.startsWith(instead + QLatin1Char(' ')))
+        return {};
+    return name + borrowed.mid(instead.size());
+}
 } // namespace
 
 // ═══════════════════════ the file itself ════════════════════════════════
@@ -405,7 +421,7 @@ TEST(InstructionDocs, TheSupportFlagMatchesWhatTheAssemblerDoes)
     for (const QString &name : docs.keys())
     {
         const QJsonObject entry   = docs.value(name).toObject();
-        const QString     example = entry.value("example").toString();
+        const QString     example = exampleToCheck(docs, name);
         if (example.isEmpty())
             continue; // (d) covers these
         const Assembled result = assembleExample(example, dir.path());
@@ -434,10 +450,12 @@ TEST(InstructionDocs, TheSupportFlagMatchesWhatTheAssemblerDoes)
         std::cerr << "    [ FAIL  ] " << n.toStdString() << "\n";
 
     EXPECT_GT(supportedChecked, 0);
-    // unsupportedChecked may be 0: fence and fence_i were the only
-    // unsupported entries with an example, and both assemble since Phase 1a
-    // (known_issues 55, 141). The unsupported names without an example are
-    // still checked by (b) and (d).
+    // The unsupported entries carry no example of their own; exampleToCheck
+    // borrows the useInstead entry's (sqrt.s -> "sqrt.s f1, f2"), so this
+    // branch keeps running now that fence / fence_i assemble (Phase 1a).
+    EXPECT_GT(unsupportedChecked, 0);
+    EXPECT_EQ(exampleToCheck(docs, QStringLiteral("sqrt.s")), QStringLiteral("sqrt.s f1, f2"))
+        << "the unsupported branch is no longer exercised through sqrt.s";
     EXPECT_TRUE(brokenButUnmarked.isEmpty())
         << brokenButUnmarked.size()
         << " entry/entries are not marked unsupported but do not assemble; names above";
