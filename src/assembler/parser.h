@@ -15,6 +15,7 @@
 
 
 #include <map>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -151,6 +152,28 @@ class Parser
      * filename_. Never throws: a line it cannot get is "" (known_issues 69).
      */
     std::string sourceLine(unsigned int line_number) const;
+
+    /**
+     * @brief Whether `token` can stand where a CSR is expected: a CSR name
+     * (fflags, frm, fcsr), a number, or the counter names cycle / instret,
+     * which the lexer leaves as label references (known_issues 117).
+     */
+    bool isCsrOperand(const Token &token) const;
+
+    /**
+     * @brief The address `token` names (see isCsrOperand). A number must name
+     * a CSR Atlas implements (fflags, frm, fcsr, cycle, instret); otherwise
+     * records "CSR 0x340 is not implemented in Atlas", or "out of range" above
+     * 0xFFF, and returns nothing.
+     */
+    std::optional<uint32_t> resolveCsrAddress(const Token &token);
+
+    /**
+     * @brief Records an error and returns true when `writes` and `csr` is
+     * read-only (address bits [11:10] == 0b11), e.g. "cycle (0xC00) is
+     * read-only".
+     */
+    bool rejectReadOnlyCsrWrite(uint32_t csr, const Token &token, bool writes);
 
     std::vector<std::variant<uint8_t, uint16_t, uint32_t, uint64_t, std::string, float, double>>
         data_buffer_; ///< The buffer for data directives.

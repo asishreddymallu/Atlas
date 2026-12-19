@@ -360,7 +360,7 @@ static const std::unordered_set<std::string> valid_instructions = {
 
     "la", "nop", "li", "mv", "not", "neg", "negw", "sext.w", "seqz", "snez", "sltz", "sgtz", "beqz",
     "bnez", "blez", "bgez", "bltz", "bgtz", "bgt", "ble", "bgtu", "bleu", "j", "jr", "ret", "call",
-    "tail", "fence", "fence.i", "fence_i", "csrr", "csrw", "csrs", "csrc", "csrwi", "csrsi", "csrci",
+    "tail", "fence", "fence.i", "fence_i", "csrr", "csrw", "csrs", "csrc", "csrwi", "csrsi", "csrci", "rdcycle", "rdinstret",
 
     "mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu", "mulw", "divw", "divuw", "remw",
     "remuw",
@@ -448,7 +448,7 @@ static const std::unordered_set<std::string> PseudoInstructions = {
     "la",   "nop",  "li",   "mv",   "not",  "neg",  "negw", "sext.w", "seqz",    "snez",
     "sltz", "sgtz", "beqz", "bnez", "blez", "bgez", "bltz", "bgtz",   "bgt",     "ble",
     "bgtu", "bleu", "j",    "jr",   "ret",  "call", "tail", "fence",  "fence_i",
-    "csrr", "csrw", "csrs", "csrc", "csrwi", "csrsi", "csrci",
+    "csrr", "csrw", "csrs", "csrc", "csrwi", "csrsi", "csrci", "rdcycle", "rdinstret",
 };
 
 static const std::unordered_set<std::string> BaseExtensionInstructions = {
@@ -879,6 +879,8 @@ std::unordered_map<std::string, std::vector<SyntaxType>> instruction_syntax_map 
     {"call", {SyntaxType::PSEUDO}},
     {"tail", {SyntaxType::PSEUDO}},
     {"csrr", {SyntaxType::PSEUDO}},
+    {"rdcycle", {SyntaxType::PSEUDO}},
+    {"rdinstret", {SyntaxType::PSEUDO}},
     {"csrw", {SyntaxType::PSEUDO}},
     {"csrs", {SyntaxType::PSEUDO}},
     {"csrc", {SyntaxType::PSEUDO}},
@@ -1297,6 +1299,8 @@ std::string getExpectedSyntaxes(const std::string &opcode)
         {"call", "call <text label>"},
         {"tail", "tail <text label>"},
         {"csrr", "csrr <reg>, <csr>"},
+        {"rdcycle", "rdcycle <reg>"},
+        {"rdinstret", "rdinstret <reg>"},
         {"csrw", "csrw <csr>, <reg>"},
         {"csrs", "csrs <csr>, <reg>"},
         {"csrc", "csrc <csr>, <reg>"},

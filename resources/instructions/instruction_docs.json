@@ -1433,6 +1433,22 @@
       "summary": "Older spelling of fence.i; assembles to the same instruction",
       "example": "fence_i"
     },
+    "rdcycle": {
+      "ext": "pseudo",
+      "category": "pseudo",
+      "format": "rdcycle rd",
+      "summary": "rd = the cycle counter (CSR cycle, 0xC00)",
+      "example": "rdcycle x5",
+      "expandsTo": "csrrs rd, cycle, x0"
+    },
+    "rdinstret": {
+      "ext": "pseudo",
+      "category": "pseudo",
+      "format": "rdinstret rd",
+      "summary": "rd = instructions retired before this one (CSR instret, 0xC02)",
+      "example": "rdinstret x5",
+      "expandsTo": "csrrs rd, instret, x0"
+    },
     "csrr": {
       "ext": "pseudo",
       "category": "pseudo",

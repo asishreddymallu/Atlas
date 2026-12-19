@@ -180,6 +180,8 @@
         "csrc",
         "csrwi",
         "csrsi",
-        "csrci"
+        "csrci",
+        "rdcycle",
+        "rdinstret"
     ]
 }

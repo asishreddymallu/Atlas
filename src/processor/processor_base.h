@@ -220,6 +220,20 @@ class ProcessorBase : public QObject
     MemoryController memory_controller_;
     RegisterFile registers_;
 
+    /// The value a CSR instruction reads from `csr`. cycle (0xC00) and
+    /// instret (0xC02) are live: the cycle count as the model has counted it
+    /// so far, and `retired_before`, the instructions retired before the
+    /// reading one (the Zicsr rule). Every other CSR comes from the register
+    /// file (known_issues 117).
+    uint64_t ReadCsrLive(size_t csr, uint64_t retired_before) const
+    {
+        if (csr == 0xC00)
+            return cycle_s_;
+        if (csr == 0xC02)
+            return retired_before;
+        return registers_.ReadCsr(csr);
+    }
+
     alu::Alu alu_;
 
     QList<QString> active_wires_{};

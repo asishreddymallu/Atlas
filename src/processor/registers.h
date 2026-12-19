@@ -112,6 +112,16 @@ extern const std::unordered_set<std::string> valid_csr_registers;
 extern const std::unordered_map<std::string, int> csr_to_address;
 
 /**
+ * @brief The counter CSRs the assembler names: cycle (0xC00), instret (0xC02).
+ *
+ * Kept out of csr_to_address and valid_csr_registers on purpose: those make a
+ * name a lexer keyword (CSR_REGISTER) and feed the register dump. These are
+ * recognised only at a CSR operand, so a label named cycle: still works
+ * (known_issues 117).
+ */
+extern const std::unordered_map<std::string, int> counter_csr_to_address;
+
+/**
  * @brief Map of register aliases to their actual names.
  */
 extern const std::unordered_map<std::string, std::string> reg_alias_to_name;

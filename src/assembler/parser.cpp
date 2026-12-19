@@ -14,6 +14,7 @@
 
 #include <charconv>
 #include <cstdint>
+#include <format>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -878,6 +879,81 @@ std::string Parser::sourceLine(unsigned int line_number) const
         // decoration; losing it must not lose the diagnostic.
         return {};
     }
+}
+
+namespace
+{
+/// fflags, frm, fcsr, cycle and instret: the CSRs Atlas models.
+bool isImplementedCsr(uint32_t address)
+{
+    for (const auto *table : {&csr_to_address, &counter_csr_to_address})
+        for (const auto &[name, csr] : *table)
+            if (static_cast<uint32_t>(csr) == address)
+                return true;
+    return false;
+}
+} // namespace
+
+bool Parser::isCsrOperand(const Token &token) const
+{
+    return token.type == TokenType::CSR_REGISTER || token.type == TokenType::NUM ||
+           (token.type == TokenType::LABEL_REF && counter_csr_to_address.count(token.value) > 0);
+}
+
+std::optional<uint32_t> Parser::resolveCsrAddress(const Token &token)
+{
+    if (token.type == TokenType::CSR_REGISTER)
+        return static_cast<uint32_t>(csr_to_address.at(token.value));
+    if (token.type == TokenType::LABEL_REF)
+        return static_cast<uint32_t>(counter_csr_to_address.at(token.value));
+
+    // A NUM: the lexer has already turned hex/binary/octal into decimal.
+    int64_t value = -1;
+    const char *first = token.value.data();
+    const char *last = first + token.value.size();
+    const auto [end, ec] = std::from_chars(first, last, value);
+    const bool in_range = ec == std::errc() && end == last && value >= 0 && value <= 0xFFF;
+    if (in_range && isImplementedCsr(static_cast<uint32_t>(value)))
+        return static_cast<uint32_t>(value);
+    if (in_range)
+    {
+        const std::string message =
+            std::format("CSR 0x{:03X} is not implemented in Atlas", value);
+        recordError(ParseError(token.line_number, token.column_number, token.end_column, message,
+                               DiagnosticSeverity::Error, DiagnosticCategory::Assembler));
+        errors_.all_errors.emplace_back(errors::InvalidRegisterError(
+            "CSR not implemented", message, filename_, token.line_number, token.column_number,
+            sourceLine(token.line_number)));
+        return std::nullopt;
+    }
+
+    const std::string message =
+        "CSR address out of range: " + token.value + " (expected 0 to 0xFFF)";
+    recordError(ParseError(token.line_number, token.column_number, token.end_column, message,
+                           DiagnosticSeverity::Error, DiagnosticCategory::Assembler));
+    errors_.all_errors.emplace_back(errors::InvalidRegisterError(
+        "CSR address out of range", message, filename_, token.line_number,
+        token.column_number, sourceLine(token.line_number)));
+    return std::nullopt;
+}
+
+bool Parser::rejectReadOnlyCsrWrite(uint32_t csr, const Token &token, bool writes)
+{
+    if (!writes || ((csr >> 10) & 0b11) != 0b11)
+        return false;
+
+    const std::string hex = std::format("0x{:03X}", csr);
+    std::string message = std::string("CSR ") + hex + " is read-only";
+    for (const auto &[name, address] : counter_csr_to_address)
+        if (static_cast<uint32_t>(address) == csr)
+            message = name + " (" + hex + ") is read-only";
+
+    recordError(ParseError(token.line_number, token.column_number, token.end_column, message,
+                           DiagnosticSeverity::Error, DiagnosticCategory::Assembler));
+    errors_.all_errors.emplace_back(errors::InvalidRegisterError(
+        "Read-only CSR", message, filename_, token.line_number, token.column_number,
+        sourceLine(token.line_number)));
+    return true;
 }
 
 unsigned int Parser::getErrorCount() const

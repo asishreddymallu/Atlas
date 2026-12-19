@@ -857,7 +857,11 @@ void RV5StageVM_Base::serve_csr_at_writeback()
     // through rd, but they are the spec's rules.
     const bool reads = !(kind == 0b01 && rd == 0);
     const bool writes = kind == 0b01 || rs1 != 0;
-    const uint64_t old_value = registers_.ReadCsr(csr);
+    // Read in writeback, before this cycle is counted. instructions_retired_
+    // already includes this instruction (pipeline_writeback counts it
+    // first), so instret is one less: the count before it (known_issues 117).
+    const uint64_t retired_before = instructions_retired_ > 0 ? instructions_retired_ - 1 : 0;
+    const uint64_t old_value = ReadCsrLive(csr, retired_before);
 
     if (writes)
     {
@@ -869,7 +873,8 @@ void RV5StageVM_Base::serve_csr_at_writeback()
             value = old_value & ~operand;
         registers_.WriteCsr(csr, value);
         // Recorded on fcsr, which holds fflags and frm too, so Undo
-        // restores whichever view was written.
+        // restores whichever view was written. The other CSRs the assembler
+        // accepts, cycle and instret, are read-only and never get here.
         const uint64_t new_fcsr = registers_.ReadCsr(0x003);
         if (csr <= 0x003 && old_fcsr != new_fcsr)
             current_delta_.register_changes.push_back({0x003, 1, old_fcsr, new_fcsr});

@@ -83,6 +83,8 @@ const std::map<std::string, std::string> &pseudoOperands()
         {"ret", ""},           {"call", "L"},         {"tail", "L"},
         {"fence", ""},         {"fence_i", ""},       {"fence.i", ""},
         {"csrr", "t0, fflags"},
+        {"rdcycle", "t0"},
+        {"rdinstret", "t0"},
         {"csrw", "fflags, t0"}, {"csrs", "fflags, t0"}, {"csrc", "fflags, t0"},
         {"csrwi", "fflags, 1"}, {"csrsi", "fflags, 1"}, {"csrci", "fflags, 1"},
         // Old names for fmv.x.w and fmv.w.x, accepted since Phase 1a
