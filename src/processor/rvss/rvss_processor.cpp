@@ -933,6 +933,7 @@ void RVSSProcessor::DebugRun()
         if (std::find(breakpoints_.begin(), breakpoints_.end(), program_counter_) ==
             breakpoints_.end())
         {
+            memory_controller_.beginStep();
             Fetch();
             Decode();
             Execute();
@@ -944,6 +945,7 @@ void RVSSProcessor::DebugRun()
 
             current_delta_.new_pc = program_counter_;
             TraceSingleCycle(current_delta_, current_instruction_);
+            current_delta_.memory_system_change = memory_controller_.commitStep();
             // history_.push(current_delta_);
             undo_stack_.push(current_delta_);
             while (!redo_stack_.empty())
@@ -982,6 +984,7 @@ void RVSSProcessor::Step()
     current_delta_.old_pc = program_counter_;
     if (program_counter_ < program_size_)
     {
+        memory_controller_.beginStep();
         Fetch();
         Decode();
         Execute();
@@ -994,6 +997,7 @@ void RVSSProcessor::Step()
         current_delta_.new_pc = program_counter_;
 
         TraceSingleCycle(current_delta_, current_instruction_);
+        current_delta_.memory_system_change = memory_controller_.commitStep();
 
         // history_.push(current_delta_);
 
@@ -1082,11 +1086,16 @@ void RVSSProcessor::Undo()
         }
     }
 
-    for (const auto &change : last.memory_changes)
+    // Every layer back exactly as it was (83); through the cache only if a
+    // cache was reconfigured since the step (see RV5StageVM_Base::Undo).
+    if (!memory_controller_.revertStep(last.memory_system_change))
     {
-        for (size_t i = 0; i < change.old_bytes_vec.size(); ++i)
+        for (auto it = last.memory_changes.rbegin(); it != last.memory_changes.rend(); ++it)
         {
-            memory_controller_.writeByte(change.address + i, change.old_bytes_vec[i]);
+            for (size_t i = 0; i < it->old_bytes_vec.size(); ++i)
+            {
+                memory_controller_.writeByte(it->address + i, it->old_bytes_vec[i]);
+            }
         }
     }
 
@@ -1159,11 +1168,14 @@ void RVSSProcessor::Redo()
         }
     }
 
-    for (const auto &change : next.memory_changes)
+    if (!memory_controller_.reapplyStep(next.memory_system_change))
     {
-        for (size_t i = 0; i < change.new_bytes_vec.size(); ++i)
+        for (const auto &change : next.memory_changes)
         {
-            memory_controller_.writeByte(change.address + i, change.new_bytes_vec[i]);
+            for (size_t i = 0; i < change.new_bytes_vec.size(); ++i)
+            {
+                memory_controller_.writeByte(change.address + i, change.new_bytes_vec[i]);
+            }
         }
     }
 

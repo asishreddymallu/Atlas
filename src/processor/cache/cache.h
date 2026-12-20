@@ -14,7 +14,6 @@
 #include "processor/main_memory.h"
 #include <QObject>
 #include "processor/memory_device.h"
-#include "common/undo_buffer.h"
 
 namespace Atlas
 {
@@ -60,6 +59,9 @@ struct CacheChange
     size_t newEvictionCount{0};
     uint64_t oldTimestamp{0};
     uint64_t newTimestamp{0};
+    /// The cache's generation when the step began; a change from an older
+    /// geometry cannot be replayed (revertStep/reapplyStep refuse it).
+    uint64_t generation{0};
 };
 // The most recent access, for the Cache tab's live view. Passive: written by
 // the four access paths and read through lastAccess(); nothing in the cache
@@ -154,16 +156,20 @@ public:
     void reset();
     void flush(); // write back all dirty lines to memory and and invalidate all lines in cache
 
-    // Undo/redo history, one entry per processor step. Between beginStep() and commitStep()
-    // the first change to each line is recorded; commitStep() always pushes an entry so the
-    // history stays in step with the processor's. undo/redoStep restore lines and counters
-    // directly, without counting as accesses.
+    // What one processor step changed, for its Undo/Redo (known_issues 83). Between
+    // beginStep() and commitStep() the first change to each line is saved; commitStep()
+    // returns the step's change - those lines and the counters before and after - and the
+    // processor keeps it in its own step record, so the two histories cannot drift apart.
+    // revertStep/reapplyStep restore lines and counters directly, without counting as
+    // accesses. Both refuse a change recorded before the geometry was last (re)set: they
+    // return false and change nothing.
     void beginStep();
-    void commitStep();
-    void undoStep();
-    void redoStep();
-    void clearHistory();
-    // Changes whenever the geometry is (re)set, which also clears the history.
+    [[nodiscard]] CacheChange commitStep();
+    bool revertStep(const CacheChange &change);
+    bool reapplyStep(const CacheChange &change);
+    // Drops a step being recorded (reset, a new geometry).
+    void abandonStep();
+    // Changes whenever the geometry is (re)set.
     [[nodiscard]] uint64_t getGeneration() const;
 
     // Statistics
@@ -246,7 +252,6 @@ private:
     // common setup function
     void setupCache(size_t cache_size, size_t lineSizeInBytes,size_t wayCount);
     //TODO get this buffer size from config
-    UndoBuffer<CacheChange> m_undoBuffer{100};
     CacheChange m_pendingChange;  // the step being recorded
     bool m_recording{false};
     uint64_t m_generation{0};

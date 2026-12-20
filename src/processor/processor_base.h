@@ -82,6 +82,11 @@ struct StepDelta
     /// The input line an ecall read took from the input queue in this step.
     /// Undo puts it back at the front, Redo takes it again (known_issues 112).
     std::optional<std::string> consumed_input{};
+    /// What the step changed in the caches and main memory, layer by layer.
+    /// Undo and Redo restore it exactly (known_issues 83); memory_changes
+    /// above remain the architectural record (the fallback, and the
+    /// scheduler's reorder gate).
+    MemorySystemChange memory_system_change{};
     /// The trace record this step made (WP-02); Redo pushes it again.
     TraceCycle trace{};
 };

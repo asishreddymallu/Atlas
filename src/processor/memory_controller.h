@@ -17,6 +17,16 @@
 
 namespace Atlas
 {
+/// Everything one processor step changed in the memory system: each cache's
+/// lines and counters, and main memory's bytes (known_issues 83).
+struct MemorySystemChange
+{
+    CacheChange l1;
+    CacheChange l2;
+    CacheChange instruction;
+    MainMemoryChange memory;
+};
+
 /**
  * @brief The MemoryController class is responsible for managing memory in the VM.
  */
@@ -66,6 +76,17 @@ class MemoryController : public QObject
     void dumpMemory(std::vector<std::string> args);
     void getMemoryPoint(std::string address);
 
+    // Per-step recording for the processors' Undo/Redo: begin before a step,
+    // commit after it, and keep the change in the step's record. revertStep
+    // and reapplyStep restore every layer exactly, without counting as
+    // accesses. They return false, changing nothing, when a cache has been
+    // reconfigured since the step: its recorded lines belong to another
+    // geometry, and the caller falls back to writing the bytes through the
+    // cache, which keeps the architectural state right.
+    void beginStep();
+    [[nodiscard]] MemorySystemChange commitStep();
+    bool revertStep(const MemorySystemChange &change);
+    bool reapplyStep(const MemorySystemChange &change);
     Cache *getL1Cache();
     Cache *getL2Cache();
     Cache *getInstructionCache();

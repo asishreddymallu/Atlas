@@ -134,6 +134,65 @@ void MemoryController::getMemoryPoint(std::string address)
     return memory_.getMemoryPoint(address);
 }
 
+void MemoryController::beginStep()
+{
+    l1_cache_.beginStep();
+    l2_cache_.beginStep();
+    instruction_cache_.beginStep();
+    memory_.beginStep();
+}
+
+MemorySystemChange MemoryController::commitStep()
+{
+    return {l1_cache_.commitStep(), l2_cache_.commitStep(), instruction_cache_.commitStep(),
+            memory_.commitStep()};
+}
+
+namespace
+{
+bool sameGeometry(const MemorySystemChange &change, const Cache &l1, const Cache &l2,
+                  const Cache &instruction)
+{
+    return change.l1.generation == l1.getGeneration() &&
+           change.l2.generation == l2.getGeneration() &&
+           change.instruction.generation == instruction.getGeneration();
+}
+} // namespace
+
+bool MemoryController::revertStep(const MemorySystemChange &change)
+{
+    if (!sameGeometry(change, l1_cache_, l2_cache_, instruction_cache_))
+    {
+        return false;
+    }
+    l1_cache_.revertStep(change.l1);
+    l2_cache_.revertStep(change.l2);
+    instruction_cache_.revertStep(change.instruction);
+    memory_.revertStep(change.memory);
+    for (const auto &byte : change.memory.bytes)
+    {
+        emit memoryUpdated(byte.address);
+    }
+    return true;
+}
+
+bool MemoryController::reapplyStep(const MemorySystemChange &change)
+{
+    if (!sameGeometry(change, l1_cache_, l2_cache_, instruction_cache_))
+    {
+        return false;
+    }
+    l1_cache_.reapplyStep(change.l1);
+    l2_cache_.reapplyStep(change.l2);
+    instruction_cache_.reapplyStep(change.instruction);
+    memory_.reapplyStep(change.memory);
+    for (const auto &byte : change.memory.bytes)
+    {
+        emit memoryUpdated(byte.address);
+    }
+    return true;
+}
+
 Cache *MemoryController::getL1Cache()
 {
     return &l1_cache_;

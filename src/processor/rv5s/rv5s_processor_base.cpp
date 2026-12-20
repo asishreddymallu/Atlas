@@ -151,6 +151,7 @@ void RV5StageVM_Base::begin_step_delta()
     current_delta_.pipeline_register_change.old_id_ex_reg  = id_ex_reg_;
     current_delta_.pipeline_register_change.old_ex_mem_reg = ex_mem_reg_;
     current_delta_.pipeline_register_change.old_mem_wb_reg = mem_wb_reg_;
+    memory_controller_.beginStep();
     trace_begin();
 }
 
@@ -170,6 +171,7 @@ void RV5StageVM_Base::finalize_step_delta()
 
     trace_finalize();
     current_delta_.trace = trace_pending_;
+    current_delta_.memory_system_change = memory_controller_.commitStep();
 
     undo_stack_.push(current_delta_);
     while (!redo_stack_.empty())
@@ -1122,14 +1124,19 @@ void RV5StageVM_Base::Undo()
         }
     }
 
-    for (auto it = last.memory_changes.rbegin(); it != last.memory_changes.rend(); ++it)
+    // Every layer back exactly as it was (83). Only if a cache was
+    // reconfigured since the step does that fail; then the old bytes go back
+    // through the cache, like the store being undone - bypassing it would
+    // leave the new value in a dirty L1 line, where every later read sees it.
+    if (!memory_controller_.revertStep(last.memory_system_change))
     {
-        const auto &change = *it;
-        for (size_t i = 0; i < change.old_bytes_vec.size(); ++i)
+        for (auto it = last.memory_changes.rbegin(); it != last.memory_changes.rend(); ++it)
         {
-            // Through the cache, like the store being undone: bypassing it would leave the
-            // new value in a dirty L1 line, where every later read still sees it.
-            memory_controller_.writeByte(change.address + i, change.old_bytes_vec[i]);
+            const auto &change = *it;
+            for (size_t i = 0; i < change.old_bytes_vec.size(); ++i)
+            {
+                memory_controller_.writeByte(change.address + i, change.old_bytes_vec[i]);
+            }
         }
     }
 
@@ -1201,11 +1208,14 @@ void RV5StageVM_Base::Redo()
         }
     }
 
-    for (const auto &change : next.memory_changes)
+    if (!memory_controller_.reapplyStep(next.memory_system_change))
     {
-        for (size_t i = 0; i < change.new_bytes_vec.size(); ++i)
+        for (const auto &change : next.memory_changes)
         {
-            memory_controller_.writeByte(change.address + i, change.new_bytes_vec[i]);
+            for (size_t i = 0; i < change.new_bytes_vec.size(); ++i)
+            {
+                memory_controller_.writeByte(change.address + i, change.new_bytes_vec[i]);
+            }
         }
     }
 

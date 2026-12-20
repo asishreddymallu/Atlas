@@ -67,11 +67,11 @@ TEST(CacheEvictions, UndoAndRedoRestoreTheCount)
     cache.readWord(16);
     cache.beginStep();
     cache.readWord(32); // evicts 0
-    cache.commitStep();
+    const CacheChange change = cache.commitStep();
     ASSERT_EQ(cache.getEvictionCount(), 1u);
-    cache.undoStep();
+    EXPECT_TRUE(cache.revertStep(change));
     EXPECT_EQ(cache.getEvictionCount(), 0u);
-    cache.redoStep();
+    EXPECT_TRUE(cache.reapplyStep(change));
     EXPECT_EQ(cache.getEvictionCount(), 1u);
 }
 

@@ -58,7 +58,7 @@ void Cache::setupCache(size_t setCount, size_t lineSize, size_t wayCount)
 
     // Recorded line indices mean nothing in a new geometry.
     ++m_generation;
-    clearHistory();
+    abandonStep();
 }
 
 Cache::Cache(MemoryDevice &memory, size_t setCount, size_t lineSize, size_t wayCount,
@@ -342,14 +342,15 @@ void Cache::beginStep()
     m_pendingChange.oldWriteBackCount = m_writeBackCount;
     m_pendingChange.oldEvictionCount  = m_evictionCount;
     m_pendingChange.oldTimestamp      = m_timestampCounter;
+    m_pendingChange.generation        = m_generation;
     m_recording                       = true;
 }
 
-void Cache::commitStep()
+CacheChange Cache::commitStep()
 {
     if (!m_recording)
     {
-        beginStep(); // still push an entry, so the history stays in step with the processor
+        beginStep(); // nothing recorded: an empty change, counters unchanged
     }
     for (auto &saved : m_pendingChange.lines)
     {
@@ -360,33 +361,33 @@ void Cache::commitStep()
     m_pendingChange.newWriteBackCount = m_writeBackCount;
     m_pendingChange.newEvictionCount  = m_evictionCount;
     m_pendingChange.newTimestamp      = m_timestampCounter;
-    m_undoBuffer.push(std::move(m_pendingChange));
-    m_pendingChange = CacheChange{};
-    m_recording     = false;
+    CacheChange change = std::move(m_pendingChange);
+    abandonStep();
+    return change;
 }
 
-void Cache::undoStep()
+bool Cache::revertStep(const CacheChange &change)
 {
-    if (!m_undoBuffer.canUndo())
+    if (change.generation != m_generation)
     {
-        return;
+        return false;
     }
-    restoreStep(m_undoBuffer.current(), false);
-    m_undoBuffer.undo();
+    restoreStep(change, false);
+    return true;
 }
 
-void Cache::redoStep()
+bool Cache::reapplyStep(const CacheChange &change)
 {
-    if (auto change = m_undoBuffer.redo())
+    if (change.generation != m_generation)
     {
-        restoreStep(change->get(), true);
+        return false;
     }
+    restoreStep(change, true);
+    return true;
 }
 
-void Cache::clearHistory()
+void Cache::abandonStep()
 {
-    m_undoBuffer.clear();
-    m_undoBuffer.push(CacheChange{}); // empty first entry, see UndoBuffer
     m_pendingChange = CacheChange{};
     m_recording     = false;
 }
@@ -692,7 +693,7 @@ void Cache::reset()
     m_missCount = 0;
     m_writeBackCount = 0;
     m_evictionCount = 0;
-    clearHistory();
+    abandonStep();
     updateStats();
 }
 
