@@ -229,6 +229,43 @@ TEST_P(StateRace, StepIsAllowedWhileTheRunIsPaused)
     EXPECT_EQ(afterStep, 1u);
 }
 
+// A run asked to pause is on its way to park: a Debug Run starts so, and the
+// window enables Step as it asks. A step() in that moment used to be refused
+// and lost (TimingGridGui.UndoRemovesTheLastColumn, intermittently). Here a
+// direct slot on the pause signal holds the worker there for 200 ms, so the
+// moment is certain; the step must wait for the park and then run.
+TEST_P(StateRace, AStepAsTheRunPausesWaitsForThePark)
+{
+    Loaded loaded(model());
+    ProcessorManager &manager = loaded.manager;
+    manager.setBreakpoints({1}); // before the first instruction
+    std::atomic<bool> pausing{false};
+    QObject::connect(&manager, &ProcessorManager::processorPausedAtBreakpointSignal, &manager,
+                     [&pausing]()
+                     {
+                         pausing = true;
+                         std::this_thread::sleep_for(200ms); // asked to pause, not parked
+                     },
+                     Qt::DirectConnection);
+
+    testing::internal::CaptureStdout();
+    bool     stepped = false;
+    unsigned after   = 0;
+    {
+        RunThread run(manager);
+        if (waitFor([&] { return pausing.load(); }))
+        {
+            stepped = manager.step();
+            after   = manager.getCycles();
+        }
+        (void)manager.stop();
+    }
+    testing::internal::GetCapturedStdout();
+    EXPECT_TRUE(pausing.load()) << "the run never paused";
+    EXPECT_TRUE(stepped) << "step() was refused while the run was on its way to its pause";
+    EXPECT_EQ(after, 1u);
+}
+
 // D10: the worker never holds the state guard while it emits. A direct
 // slot runs on the worker inside the emit, so it sees the guard exactly as
 // the emitter held it; one that found it held could not take it, and a

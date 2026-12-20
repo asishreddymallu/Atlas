@@ -2668,7 +2668,9 @@ view resync, `ProcessorManager`'s counter getters (so the profiler's
 run loop tests them through `TakeBreakpointHit`, so the optional is
 never read between a test and its use. `ProcessorManager::step()`,
 `undo()` and `redo()` are refused while a run is going and not paused, as
-the window already disabled them.
+the window already disabled them. A `step()` that comes while the run is on
+its way to its pause (a Debug Run starts so) waits for the park, up to a
+second, instead of being lost (`StateRace.AStepAsTheRunPausesWaitsForThePark`).
 
 The rules (in `state_lock.h`): the run thread lets go of the lock before
 it emits a signal or waits for input. The one exception is

@@ -352,7 +352,8 @@ class ProcessorBase : public QObject
     /**@brief True when ProcessorManager::step() may step: no run is going,
      * or the run is parked in its pause (a breakpoint, an ebreak, Pause, a
      * Debug Run). A step under a running worker would race it (known_issues
-     * 63), so it is refused.
+     * 63), so it is refused. A run asked to pause but not parked yet is
+     * waited for, up to a second, so a Step in that moment is not lost.
      */
     bool ManualStepAllowed();
     /**@brief The run loop's pause: waits while paused, with worker_parked_

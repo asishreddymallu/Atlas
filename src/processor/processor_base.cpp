@@ -637,8 +637,23 @@ void ProcessorBase::ClearBreakpointTracking()
 
 bool ProcessorBase::ManualStepAllowed()
 {
-    std::unique_lock<std::mutex> locker(run_state_mutex_);
-    return !worker_in_run_ || worker_parked_;
+    {
+        std::unique_lock<std::mutex> locker(run_state_mutex_);
+        if (!worker_in_run_ || worker_parked_)
+            return true;
+        if (!pause_requested_ || stop_requested_)
+            return false; // running: a step would race it (known_issues 63)
+    }
+    // Asked to pause but not parked yet: a Debug Run starts so, and the
+    // window enables Step as it asks; Pause lands mid-step. The worker parks
+    // within a step, so wait for it rather than lose the Step. Bounded: a
+    // run that ends instead of parking just refuses it.
+    constexpr auto kWaitForPark = std::chrono::milliseconds(1000);
+    std::unique_lock<std::mutex> locker(pause_mutex_);
+    pause_wait_condition_.wait_for(locker, kWaitForPark,
+                                   [this]
+                                   { return worker_parked_ || !pause_requested_ || stop_requested_; });
+    return worker_parked_;
 }
 
 bool ProcessorBase::WaitWhilePaused()
@@ -655,6 +670,7 @@ bool ProcessorBase::WaitWhilePaused()
     while (pause_requested_ && !stop_requested_)
     {
         worker_parked_ = true;
+        pause_wait_condition_.notify_all(); // a step() waiting for the park
         pause_wait_condition_.wait(locker);
     }
     worker_parked_ = false;
