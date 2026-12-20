@@ -104,6 +104,44 @@ bool ProcessorBase::ProgramEnded() const
     return (exit_cycle_ && cycle_s_ >= *exit_cycle_) || RanOffTheEnd();
 }
 
+std::optional<uint64_t> ProcessorBase::EbreakRetiredPc() const
+{
+    const uint64_t pc = ebreak_retired_pc_.load();
+    if (pc == UINT64_MAX)
+        return std::nullopt;
+    return pc;
+}
+
+void ProcessorBase::NoteEbreakRetired(uint64_t pc)
+{
+    ebreak_retired_pc_ = pc;
+}
+
+void ProcessorBase::ClearEbreakRetired()
+{
+    ebreak_retired_pc_ = UINT64_MAX;
+}
+
+bool ProcessorBase::PauseIfEbreakRetired()
+{
+    // An ebreak that ends the program has nothing to pause before: the run
+    // ends as it would have without it.
+    if (!EbreakRetiredPc() || ProgramEnded() || stop_requested_)
+        return false;
+    {
+        QMutexLocker locker(&pause_mutex_);
+        pause_requested_ = true;
+    }
+    // Like a breakpoint, the pause does not fire again for the PC it left
+    // the run at (a breakpoint on the instruction after the ebreak).
+    last_breakpoint_pc_ = program_counter_;
+    output_status_      = "VM_BREAKPOINT_HIT";
+    // Every lock released: a slot connected directly runs here, on the
+    // run thread, and may resume the run (the CLI does).
+    emit processorPausedAtBreakpointSignal();
+    return true;
+}
+
 bool ProcessorBase::StopWorker(int timeout_ms, bool reset)
 {
     // 1. Claim the processor and invalidate any run that was requested

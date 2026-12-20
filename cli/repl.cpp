@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <optional>
 #include <sstream>
 
 namespace Atlas
@@ -116,8 +117,26 @@ std::string FirstToken(const std::string &line)
 }
 } // namespace
 
+void ContinuePastEbreaks(ProcessorManager &manager)
+{
+    QObject::connect(&manager, &ProcessorManager::processorPausedAtBreakpointSignal, &manager,
+                     [&manager]()
+                     {
+                         const std::optional<uint64_t> pc = manager.ebreakPc();
+                         if (!pc)
+                             return; // a breakpoint, not an ebreak
+                         std::cout << "ebreak";
+                         if (const std::optional<int> line = manager.ebreakLine())
+                             std::cout << " at line " << *line;
+                         std::cout << " (PC=0x" << std::hex << *pc << std::dec
+                                   << "), continuing" << std::endl;
+                         manager.resume();
+                     });
+}
+
 int RunRepl(ProcessorManager &manager, command_handler::ReplState &state)
 {
+    ContinuePastEbreaks(manager);
     QObject::connect(&manager, &ProcessorManager::runErrorSignal, &manager,
                       [](const QString &message, int sourceLine)
                       {
@@ -131,6 +150,8 @@ int RunRepl(ProcessorManager &manager, command_handler::ReplState &state)
     QObject::connect(&manager, &ProcessorManager::processorPausedAtBreakpointSignal, &manager,
                       [&manager]()
                       {
+                          if (manager.ebreakPc())
+                              return; // ContinuePastEbreaks has said it
                           std::cout << "paused at breakpoint, PC=0x" << std::hex
                                     << manager.getProgramCounter() << std::dec << std::endl;
                       });

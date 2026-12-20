@@ -76,6 +76,12 @@ public:
     /// The program ended (ran off its end and drained, or exited) and its
     /// final state is still on the processor.
     bool programEnded() const;
+    /// The source line of the ebreak the latest step retired, if it retired
+    /// one and the line is known. While a run is paused on an ebreak, this
+    /// tells the pause apart from a breakpoint's.
+    std::optional<int> ebreakLine() const;
+    /// The PC of that ebreak (ProcessorBase::EbreakRetiredPc()).
+    std::optional<uint64_t> ebreakPc() const;
     /// The next manual step would block waiting for ecall read input.
     bool nextStepWaitsForInput();
 

@@ -146,6 +146,10 @@ private:
     // Set when the user pressed Stop, so runFinishedSlot can tell a
     // stopped run from one that ended.
     bool               m_userStopped {false};
+    // The run status a pause on an ebreak replaced ("Paused at ebreak (line
+    // N)"); Resume or Step puts it back. Empty when not paused on one.
+    QString            m_runStatusBeforeEbreak;
+    void restoreRunStatusAfterEbreak();
     // The Output panel, and a manual Step held until a read's input is
     // entered there.
     OutputDock        *m_outputDock {nullptr};

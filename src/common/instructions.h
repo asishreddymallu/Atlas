@@ -515,8 +515,8 @@ bool isFInstruction(const uint32_t &instruction);
 bool isDInstruction(const uint32_t &instruction);
 
 /// ecall: SYSTEM, funct3 0, funct12 0. The only SYSTEM instruction served as
-/// a syscall; ebreak (funct12 1) shares funct3 0 and retires as a no-op
-/// (known_issues 120).
+/// a syscall; ebreak (funct12 1) shares funct3 0 (known_issues 120) and
+/// pauses a Run instead (Phase 1b).
 bool isEcall(uint32_t instruction);
 
 /// fence.i: MISC-MEM, funct3 1 (Zifencei). Makes earlier stores to code

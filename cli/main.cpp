@@ -178,6 +178,9 @@ int main(int argc, char *argv[])
     // ends (known issue 86). The window clears it by setting the editor's
     // breakpoints after every load; batch mode has none.
     manager.setBreakpoints({});
+    // An ebreak pauses a run like a breakpoint; batch mode has no one to
+    // resume it, so it says so and goes on.
+    Atlas::ContinuePastEbreaks(manager);
 
     // Known limitation: a program hitting a blocking read syscall will hang here
     // forever, since nothing in this CLI feeds terminal stdin into the VM's input

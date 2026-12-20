@@ -48,6 +48,7 @@ const char *redirectKindName(RedirectKind kind)
     case RedirectKind::Csr: return "csr";
     case RedirectKind::Ecall: return "ecall";
     case RedirectKind::FenceI: return "fence.i";
+    case RedirectKind::Ebreak: return "ebreak";
     }
     return "?";
 }
@@ -150,7 +151,8 @@ void addToTotals(TraceTotals &t, const TraceCycle &r, int sign)
     case RedirectKind::Jump: add(t.flushedJump, n); break;
     case RedirectKind::Csr:
     case RedirectKind::Ecall:
-    case RedirectKind::FenceI: add(t.flushedTrap, n); break; // the serializing flushes at WB
+    case RedirectKind::FenceI:
+    case RedirectKind::Ebreak: add(t.flushedTrap, n); break; // the serializing flushes at WB
     case RedirectKind::None: break;
     }
 }

@@ -293,6 +293,18 @@ void ProcessorManager::updateEditorHighlight(const std::vector<uint64_t>& progra
 
     static const std::array<std::string, 5> pcToStageLable = {"IF","ID", "EX", "MEM", "WB"};
 
+    // The ebreak this step retired is why the run pauses, so its line is
+    // marked as well, though the PC has moved past it. First, so that it
+    // keeps its label if a stage holds the same line.
+    if (const std::optional<uint64_t> ebreakPc = m_currentProcessor->EbreakRetiredPc())
+    {
+        const auto instructionNumber = static_cast<unsigned int>(*ebreakPc / 4);
+        addHighlightIfMapped(m_currentProgram.instruction_number_line_number_mapping,
+                             instructionNumber, "ebreak", editorLines);
+        addHighlightIfMapped(m_currentProgram.instruction_number_disassembly_mapping,
+                             instructionNumber, "ebreak", disassemblyLines);
+    }
+
     if(m_currentProcessorType == ProcessorType::RVSS)
     {
         auto programCounter = programCounters[0];
@@ -398,6 +410,23 @@ bool ProcessorManager::nextStepWaitsForInput()
 bool ProcessorManager::programEnded() const
 {
     return m_currentProcessor->ProgramEnded();
+}
+
+std::optional<uint64_t> ProcessorManager::ebreakPc() const
+{
+    return m_currentProcessor->EbreakRetiredPc();
+}
+
+std::optional<int> ProcessorManager::ebreakLine() const
+{
+    const std::optional<uint64_t> pc = ebreakPc();
+    if (!pc)
+        return std::nullopt;
+    const auto &mapping = m_currentProgram.instruction_number_line_number_mapping;
+    const auto  it      = mapping.find(static_cast<unsigned int>(*pc / 4));
+    if (it == mapping.end())
+        return std::nullopt;
+    return static_cast<int>(it->second);
 }
 
 bool ProcessorManager::stop()

@@ -12,6 +12,7 @@
  */
 #include <gtest/gtest.h>
 
+#include <QFile>
 #include <QFileInfo>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -104,4 +105,50 @@ TEST(CliSmoke, TheReplLoadsAndRunsOnAPipeline)
     EXPECT_EQ(r.exitCode, 0) << r.out.toStdString();
     EXPECT_TRUE(QRegularExpression(QStringLiteral("Cycles:\\s+11\\b")).match(r.out).hasMatch())
         << r.out.toStdString();
+}
+
+// Phase 1b: an ebreak pauses a run like a breakpoint, and the CLI has no one
+// to resume it. Batch mode and the REPL both say so and go on.
+namespace
+{
+QString ebreakProgram(const QTemporaryDir &dir)
+{
+    const QString path = dir.filePath(QStringLiteral("ebreak.s"));
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return {};
+    file.write("addi x5, x0, 7\n" // line 1
+               "ebreak\n"         // line 2, PC 0x4
+               "addi x6, x0, 9\n");
+    return path;
+}
+const QString kEbreakLine = QStringLiteral("ebreak at line 2 (PC=0x4), continuing");
+} // namespace
+
+TEST(CliSmoke, ABatchRunGoesOnPastAnEbreakAndSaysSo)
+{
+    QTemporaryDir dir;
+    const QString path = ebreakProgram(dir);
+    ASSERT_FALSE(path.isEmpty());
+    for (const char *vm : {"rvss", "rv5-nh-nf", "rv5-h-nf", "rv5-nh-f", "rv5-h-f"})
+    {
+        const CliResult r = runCli({path, QStringLiteral("--vm"), QString::fromLatin1(vm)});
+        ASSERT_TRUE(r.finished) << vm << ": the run hung on the ebreak\n" << r.out.toStdString();
+        EXPECT_EQ(r.exitCode, 0) << vm << "\n" << r.out.toStdString();
+        EXPECT_EQ(r.out.count(kEbreakLine), 1) << vm << "\n" << r.out.toStdString();
+        EXPECT_TRUE(r.out.contains(QStringLiteral("Run completed."))) << vm;
+    }
+}
+
+TEST(CliSmoke, TheReplGoesOnPastAnEbreakAndSaysSo)
+{
+    QTemporaryDir dir;
+    const QString path = ebreakProgram(dir);
+    ASSERT_FALSE(path.isEmpty());
+    const QByteArray script = "load " + path.toLocal8Bit() + " --vm rv5-h-f\nrun\ninfo\nexit\n";
+    const CliResult  r      = runCli({}, script);
+    ASSERT_TRUE(r.finished) << "the REPL hung on the ebreak\n" << r.out.toStdString();
+    EXPECT_EQ(r.exitCode, 0) << r.out.toStdString();
+    EXPECT_EQ(r.out.count(kEbreakLine), 1) << r.out.toStdString();
+    EXPECT_FALSE(r.out.contains(QStringLiteral("paused at breakpoint"))) << r.out.toStdString();
 }

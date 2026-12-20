@@ -40,6 +40,8 @@ void RV5StageVM_Base::Run()
                 break;
         }
         StepAndNotify();
+        // An ebreak retired in that step: pause like a breakpoint (Phase 1b).
+        PauseIfEbreakRetired();
 
         // handling the delay
         {
@@ -100,6 +102,13 @@ void RV5StageVM_Base::DebugRun()
         Step();
         std::cout << "Cycle: " << cycle_s_ << " | PC: 0x" << std::hex << program_counter_
                   << std::dec << std::endl;
+        if (EbreakRetiredPc() && !ProgramEnded())
+        {
+            // As rvss's DebugRun stops at a breakpoint (Phase 1b).
+            std::cout << "VM_BREAKPOINT_HIT " << *EbreakRetiredPc() << std::endl;
+            output_status_ = "VM_BREAKPOINT_HIT";
+            break;
+        }
     }
 #ifdef VM_DEBUG_PRINTS
     print_pipeline_registers_debug();
@@ -121,6 +130,7 @@ void RV5StageVM_Base::Reset()
     ipc_                   = 0;
     pc_redirected_        = false;
     last_breakpoint_pc_.reset(); // Clear breakpoint tracking on reset
+    ClearEbreakRetired();
 
     registers_.Reset();
     memory_controller_.reset();
@@ -139,6 +149,7 @@ void RV5StageVM_Base::Reset()
 
 void RV5StageVM_Base::begin_step_delta()
 {
+    ClearEbreakRetired(); // only the step that retires one is marked
     current_delta_                           = RV5StageStepDelta{};
     current_delta_.old_pc                    = program_counter_;
     current_delta_.old_cycle                 = cycle_s_;
@@ -702,14 +713,18 @@ void RV5StageVM_Base::pipeline_writeback()
     }
 
     // ecall and ebreak (SYSTEM, funct3 0 - the same test rvss uses). They
-    // write no register. An ecall is served (and flushes); an ebreak retires
-    // as a no-op, with no service and no flush (known_issues 120).
+    // write no register. An ecall is served; an ebreak is recorded, so that a
+    // Run pauses after this step (Phase 1b). Both flush and refetch.
     if ((mem_wb_reg_.instruction & 0b1111111) == 0b1110011 &&
         ((mem_wb_reg_.instruction >> 12) & 0b111) == 0b000)
     {
         if (instruction_set::isEcall(mem_wb_reg_.instruction))
         {
             serve_syscall_at_writeback();
+        }
+        else
+        {
+            serve_ebreak_at_writeback();
         }
         return;
     }
@@ -858,6 +873,15 @@ void RV5StageVM_Base::serve_fence_i_at_writeback()
     // fetched after the fence.i and refetch them from pc + 4 - the same
     // placement and cost as a CSR instruction (known_issues 162).
     memory_controller_.fenceI();
+    flush_younger_and_refetch();
+}
+
+void RV5StageVM_Base::serve_ebreak_at_writeback()
+{
+    // Everything older has retired and nothing younger may: flush and
+    // refetch from pc + 4, as for an ecall (D7). The run loop pauses after
+    // this step (PauseIfEbreakRetired), like a breakpoint (Phase 1b).
+    NoteEbreakRetired(mem_wb_reg_.pc);
     flush_younger_and_refetch();
 }
 
@@ -1123,6 +1147,7 @@ void RV5StageVM_Base::Undo()
 
     RV5StageStepDelta last = undo_stack_.top();
     undo_stack_.pop();
+    ClearEbreakRetired();
 
     for (auto it = last.register_changes.rbegin(); it != last.register_changes.rend(); ++it)
     {
@@ -1208,6 +1233,7 @@ void RV5StageVM_Base::Redo()
 
     RV5StageStepDelta next = redo_stack_.top();
     redo_stack_.pop();
+    ClearEbreakRetired();
 
     for (const auto &change : next.register_changes)
     {
@@ -1396,8 +1422,7 @@ RedirectKind wbRedirect(const MEM_WB_Register &wb)
         return RedirectKind::None;
     if (((wb.instruction >> 12) & 0b111) != 0)
         return RedirectKind::Csr;
-    // An ebreak is not served and flushes nothing (known_issues 120).
-    return instruction_set::isEcall(wb.instruction) ? RedirectKind::Ecall : RedirectKind::None;
+    return instruction_set::isEcall(wb.instruction) ? RedirectKind::Ecall : RedirectKind::Ebreak;
 }
 } // namespace
 
@@ -1451,7 +1476,7 @@ void RV5StageVM_Base::trace_begin()
         t.redirect.byPc = t.occ[resolver].pc;
     }
     const bool wbFlush     = t.redirect.kind == RedirectKind::Csr || t.redirect.kind == RedirectKind::Ecall ||
-                         t.redirect.kind == RedirectKind::FenceI;
+                         t.redirect.kind == RedirectKind::FenceI || t.redirect.kind == RedirectKind::Ebreak;
     const bool branchFlush = t.redirect.kind == RedirectKind::Branch;
 
     // RAW dependences of the instruction in ID on producers in EX and MEM,
@@ -1628,7 +1653,8 @@ void RV5StageVM_Base::trace_finalize()
     case RedirectKind::Branch: emptied = 3; break;
     case RedirectKind::Csr:
     case RedirectKind::Ecall:
-    case RedirectKind::FenceI: emptied = 4; break;
+    case RedirectKind::FenceI:
+    case RedirectKind::Ebreak: emptied = 4; break;
     case RedirectKind::None: emptied = 0; break;
     }
     for (size_t s = 0; s < emptied; ++s)

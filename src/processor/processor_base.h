@@ -203,6 +203,8 @@ class ProcessorBase : public QObject
     std::deque<std::string> input_queue_;
 
     std::vector<uint64_t> breakpoints_;
+    /// See EbreakRetiredPc(). UINT64_MAX: the latest step retired no ebreak.
+    std::atomic<uint64_t> ebreak_retired_pc_{UINT64_MAX};
     std::optional<uint64_t> last_breakpoint_pc_{std::nullopt}; // Track last PC where we paused at breakpoint
     // This is to prevent multiple pause signals when we are paused at a breakpoint and the user
     // tries to resume but the PC hasn't moved yet
@@ -423,6 +425,13 @@ class ProcessorBase : public QObject
      */
     bool TakeProgramExit();
 
+    /**@brief The PC of the ebreak the latest step retired, if it retired
+     * one. Set by that step, cleared by the next step, Undo, Redo and Reset.
+     * Atomic, so the UI may ask from its own thread while the run is
+     * paused on the ebreak.
+     */
+    std::optional<uint64_t> EbreakRetiredPc() const;
+
     /// RAII marker for a Run()/DebugRun() loop body.
     struct RunScope
     {
@@ -484,6 +493,19 @@ class ProcessorBase : public QObject
     /// Redo of that step: the line is taken from the front again, as the
     /// read did.
     void RetakeConsumedInput(const StepDelta &redone);
+
+    /// The step serving an ebreak records it here; EbreakRetiredPc() reads it.
+    void NoteEbreakRetired(uint64_t pc);
+    /// The start of every step, and Undo, Redo and Reset.
+    void ClearEbreakRetired();
+    /**@brief Run() calls this after each step, outside step_mutex_. If the
+     * step retired an ebreak and the program goes on, it pauses the run like
+     * a breakpoint: pause_requested_ set, status VM_BREAKPOINT_HIT, then
+     * processorPausedAtBreakpointSignal. No lock is held while it emits, so
+     * a directly connected slot may call RequestResume() (the CLI does).
+     * @return true if it paused.
+     */
+    bool PauseIfEbreakRetired();
   signals:
     // vm state will have all the info like pc,cycles, control signals
     void processorClockedSignal(const ProcessorState &processorState);

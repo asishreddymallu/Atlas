@@ -361,6 +361,14 @@ void MainWindow::setRunStatus(const QString &text)
         m_runStatusLabel->setText(text);
 }
 
+void MainWindow::restoreRunStatusAfterEbreak()
+{
+    if (m_runStatusBeforeEbreak.isEmpty())
+        return;
+    setRunStatus(m_runStatusBeforeEbreak);
+    m_runStatusBeforeEbreak.clear();
+}
+
 void MainWindow::updateProcessorStatusLabel()
 {
     if (!m_processorStatusLabel || !m_processorManager)
@@ -520,6 +528,7 @@ void MainWindow::setUpExecutionActions()
                     m_stepAction->setDisabled(true);
                     m_undoAction->setDisabled(true);
                     m_redoAction->setDisabled(true);
+                    restoreRunStatusAfterEbreak();
                     m_processorManager->resume();
                 }
             });
@@ -534,6 +543,15 @@ void MainWindow::setUpExecutionActions()
                 m_stepAction->setEnabled(true);
                 m_undoAction->setEnabled(true);
                 m_redoAction->setEnabled(true);
+                // The same signal as a breakpoint's; an ebreak says so, in
+                // words no one mistakes for an editor breakpoint. Its line
+                // is marked "ebreak" by the editor highlight.
+                if (const std::optional<int> line = m_processorManager->ebreakLine())
+                {
+                    if (m_runStatusBeforeEbreak.isEmpty() && m_runStatusLabel)
+                        m_runStatusBeforeEbreak = m_runStatusLabel->text();
+                    setRunStatus(QStringLiteral("Paused at ebreak (line %1)").arg(*line));
+                }
             });
 
     connect(m_stepAction, &QAction::triggered, this,
@@ -552,6 +570,7 @@ void MainWindow::setUpExecutionActions()
                     m_outputDock->requestInput();
                     return;
                 }
+                restoreRunStatusAfterEbreak();
                 m_processorManager->step();
             });
     connect(m_undoAction, &QAction::triggered, this, [this]() { m_processorManager->undo(); });
@@ -1302,6 +1321,7 @@ void MainWindow::runFinishedSlot()
     if (m_outputDock)
         m_outputDock->endInput(); // a Stop ends a read's wait; close its line
 
+    m_runStatusBeforeEbreak.clear(); // replaced below, whatever it was
     // A program that ended keeps its final state (known_issues 142), and
     // Undo/Redo walk back and forth from it, however it was run.
     if (m_processorManager->programEnded())

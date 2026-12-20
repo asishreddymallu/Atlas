@@ -279,7 +279,7 @@
       "ext": "RV32I",
       "category": "system",
       "format": "ebreak",
-      "summary": "Breakpoint: hand control to the debugger",
+      "summary": "Breakpoint: a Run pauses just after it, as at an editor breakpoint",
       "example": "ebreak"
     },
     "nop": {

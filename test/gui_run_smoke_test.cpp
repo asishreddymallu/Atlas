@@ -283,6 +283,7 @@ struct Window
     QAction      *step{nullptr};
     QAction      *undo{nullptr};
     QAction      *redo{nullptr};
+    QAction      *pause{nullptr}; // its text is "Pause" or "Resume"
     RegisterModel *registers{nullptr};
 
     Window()
@@ -301,6 +302,7 @@ struct Window
             if (a->text() == "Step") step = a;
             if (a->text() == "Undo") undo = a;
             if (a->text() == "Redo") redo = a;
+            if (a->text() == "Pause") pause = a;
         }
         registers = window.findChild<RegisterModel *>();
         // The step delay defaults to 1000 ms per cycle.
@@ -548,6 +550,53 @@ TEST_P(GuiRunSmoke, SteppedToTheEndTheWindowKeepsTheFinalState)
     w.run->trigger();
     ASSERT_TRUE(waitUntil([&] { return w.debug->isEnabled() && w.run->text() == "Run"; }));
     EXPECT_EQ(w.gpr(t2r), 12u);
+    EXPECT_EQ(status->text(), "Program finished");
+    EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
+}
+
+// Phase 1b: a Run pauses after an ebreak retires. The status bar says so in
+// words no one takes for an editor breakpoint, and the ebreak's line is
+// marked as the cause, though the PC has moved past it.
+// t0 = 5 before the ebreak; t1 = 7 after it, only once resumed.
+namespace
+{
+const char *kEbreakProgram = ".text\n"
+                             "    addi t0, x0, 5\n" // line 2
+                             "    ebreak\n"         // line 3
+                             "    addi t1, x0, 7\n"; // line 4
+}
+
+TEST_P(GuiRunSmoke, ARunPausesOnAnEbreakAndNamesItsLine)
+{
+    Window w;
+    ASSERT_TRUE(w.ready());
+    ASSERT_NE(w.pause, nullptr) << "no Pause action";
+    w.use(typeNamed(GetParam()));
+    w.editor->setPlainText(QString::fromUtf8(kEbreakProgram));
+    QApplication::processEvents();
+    w.run->trigger();
+    ASSERT_TRUE(waitUntil([&] { return w.pause->text() == "Resume"; }))
+        << "the run never paused on the ebreak";
+    spin(50);
+
+    QLabel *status = runStatus(w.window);
+    ASSERT_NE(status, nullptr);
+    EXPECT_EQ(status->text(), "Paused at ebreak (line 3)");
+    std::string highlights;
+    bool marked = false;
+    for (const auto &[line, label] : w.editor->linesToHighlight())
+    {
+        highlights += std::to_string(line) + ":" + label + " ";
+        marked = marked || (line == 3 && label == "ebreak");
+    }
+    EXPECT_TRUE(marked) << "the ebreak's line is not marked; highlights: " << highlights;
+    EXPECT_EQ(w.gpr(t0r), 5u);
+    EXPECT_EQ(w.gpr(t1r), 0u) << "an instruction after the ebreak ran before the pause";
+
+    w.pause->trigger(); // Resume
+    EXPECT_NE(status->text(), "Paused at ebreak (line 3)") << "Resume left the ebreak status";
+    ASSERT_TRUE(waitUntil([&] { return w.debug->isEnabled() && w.run->text() == "Run"; }));
+    EXPECT_EQ(w.gpr(t1r), 7u);
     EXPECT_EQ(status->text(), "Program finished");
     EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
 }

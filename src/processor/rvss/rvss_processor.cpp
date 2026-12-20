@@ -162,6 +162,8 @@ void RVSSProcessor::Run()
             }
         }
         StepAndNotify();
+        // An ebreak retired in that step: pause like a breakpoint (Phase 1b).
+        PauseIfEbreakRetired();
         // handling the delay
         {
             QMutexLocker locker(&pause_mutex_);
@@ -199,12 +201,17 @@ void RVSSProcessor::Execute()
     uint8_t opcode = current_instruction_ & 0b1111111;
     uint8_t funct3 = (current_instruction_ >> 12) & 0b111;
 
-    // SYSTEM, funct3 0: ecall is served; ebreak retires as a no-op (known_issues 120).
+    // SYSTEM, funct3 0: ecall is served; an ebreak is recorded, so that a
+    // Run pauses after this step like a breakpoint (Phase 1b).
     if (opcode == 0b1110011 && funct3 == 0b000)
     {
         if (instruction_set::isEcall(current_instruction_))
         {
             HandleSyscall();
+        }
+        else
+        {
+            NoteEbreakRetired(program_counter_ - 4); // Fetch has moved the PC on
         }
         return;
     }
@@ -944,6 +951,7 @@ void RVSSProcessor::DebugRun()
         if (std::find(breakpoints_.begin(), breakpoints_.end(), program_counter_) ==
             breakpoints_.end())
         {
+            ClearEbreakRetired();
             memory_controller_.beginStep();
             Fetch();
             Decode();
@@ -974,6 +982,13 @@ void RVSSProcessor::DebugRun()
 
             //unsigned int delay_ms = vm_config::config.getRunStepDelay();
             // std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+            if (EbreakRetiredPc() && !ProgramEnded())
+            {
+                // Stops after an ebreak as before a breakpoint (Phase 1b).
+                std::cout << "VM_BREAKPOINT_HIT " << *EbreakRetiredPc() << std::endl;
+                output_status_ = "VM_BREAKPOINT_HIT";
+                break;
+            }
         }
         else
         {
@@ -993,6 +1008,7 @@ void RVSSProcessor::DebugRun()
 void RVSSProcessor::Step()
 {
     current_delta_.old_pc = program_counter_;
+    ClearEbreakRetired(); // only the step that retires one is marked
     if (program_counter_ < program_size_)
     {
         memory_controller_.beginStep();
@@ -1071,6 +1087,7 @@ void RVSSProcessor::Undo()
 
     StepDelta last = undo_stack_.top();
     undo_stack_.pop();
+    ClearEbreakRetired();
 
     for (const auto &change : last.register_changes)
     {
@@ -1146,6 +1163,7 @@ void RVSSProcessor::Redo()
 
     StepDelta next = redo_stack_.top();
     redo_stack_.pop();
+    ClearEbreakRetired();
 
     // if (!history_.can_redo()) {
     //       std::cout << "Nothing to redo.\n";
@@ -1233,6 +1251,7 @@ void RVSSProcessor::Reset()
     cpi_ = 0;
     ipc_ = 0;
     last_breakpoint_pc_ = UINT64_MAX; // Clear breakpoint tracking on reset
+    ClearEbreakRetired();
     registers_.Reset();
     memory_controller_.reset();
     control_unit_.Reset();

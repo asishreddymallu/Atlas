@@ -15,5 +15,14 @@ namespace Atlas
  * @return process exit code (0 on a clean exit).
  */
 int RunRepl(ProcessorManager &manager, command_handler::ReplState &state);
+
+/**
+ * @brief Makes a run go on past every ebreak, printing a line for each.
+ *
+ * The CLI runs on its own thread, so a run paused on an ebreak could never
+ * be resumed: it prints "ebreak at line N (PC=0x...), continuing" and
+ * resumes from inside the pause signal instead. Breakpoints are untouched.
+ */
+void ContinuePastEbreaks(ProcessorManager &manager);
 } // namespace Atlas
 

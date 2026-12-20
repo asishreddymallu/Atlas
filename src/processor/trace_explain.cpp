@@ -83,6 +83,9 @@ std::string explainTraceCell(const std::vector<TraceCycle> &records, size_t inde
         case RedirectKind::FenceI:
             why = by + ", a fence.i, was served in WB and fetch restarts after it, so it sees earlier stores";
             break;
+        case RedirectKind::Ebreak:
+            why = by + ", an ebreak, was served in WB and fetch restarts after it; a Run pauses there";
+            break;
         case RedirectKind::None: break;
         }
         return at + self + " is flushed from " + traceStageName(static_cast<TraceStage>(stage)) + ": " + why +

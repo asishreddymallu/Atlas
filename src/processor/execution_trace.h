@@ -125,7 +125,8 @@ enum class RedirectKind : uint8_t
     Jump,   ///< jal/jalr, resolved in EX
     Csr,    ///< CSR instruction, served at WB
     Ecall,  ///< ecall, served at WB
-    FenceI  ///< fence.i, served at WB (known_issues 162)
+    FenceI, ///< fence.i, served at WB (known_issues 162)
+    Ebreak  ///< ebreak, served at WB; a Run pauses after it (Phase 1b)
 };
 const char *redirectKindName(RedirectKind kind);
 
@@ -199,7 +200,7 @@ struct TraceTotals
     unsigned stallUnknown       = 0;
     unsigned flushedBranch      = 0; ///< cycles lost: squashed slots, IF included
     unsigned flushedJump        = 0;
-    unsigned flushedTrap        = 0; ///< CSR, ecall and fence.i
+    unsigned flushedTrap        = 0; ///< CSR, ecall, ebreak and fence.i
 };
 TraceTotals traceTotals(const std::vector<TraceCycle> &records);
 /// Adds (sign +1) or removes (sign -1) one record's share of the totals.

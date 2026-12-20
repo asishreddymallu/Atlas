@@ -29,6 +29,11 @@ public:
     void setErrorMessage(int line, const QString &message);
     void resetErrors();
     void setLinesToHighlight(const std::vector<std::pair<int,std::string>> &linesToHighlight);
+    /// The lines setLinesToHighlight() last set, with their labels.
+    const std::vector<std::pair<int, std::string>> &linesToHighlight() const
+    {
+        return m_LinesToHighlight;
+    }
 
     // these fuctions are for the line number
     // and breakpoint area

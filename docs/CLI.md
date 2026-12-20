@@ -131,6 +131,20 @@ while running, wrapped in a marker so it's easy to spot in mixed output:
 will hang forever — the CLI doesn't yet feed terminal stdin into the VM's
 input queue. Avoid programs that read from stdin until this is implemented.
 
+## ebreak
+
+In the window, `ebreak` pauses a Run like a breakpoint, after it retires
+(the status bar says `Paused at ebreak (line N)`). The CLI runs the program
+on its own thread with no one to press Resume, so in batch mode and in the
+REPL an `ebreak` prints
+
+```
+ebreak at line N (PC=0x...), continuing
+```
+
+and the run goes on. `CliSmoke.ABatchRunGoesOnPastAnEbreakAndSaysSo` and
+`CliSmoke.TheReplGoesOnPastAnEbreakAndSaysSo` check this.
+
 ## Output files
 
 All state is written under a `vm_state/` directory rather than to stdout, so
