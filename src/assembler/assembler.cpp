@@ -74,7 +74,7 @@ AssembledProgram assemble(const std::string &filename)
 
     std::vector<Token> tokens = lexer->getTokenList();
 
-    Parser parser(lexer->getFilename(), tokens);
+    Parser parser(lexer->getFilename(), tokens, lexer->getSourceLines());
     parser.parse();
 
     AssembledProgram program;
@@ -114,7 +114,7 @@ AssembledProgram assemble(std::istream& source)
     }
 
     std::vector<Token> tokens = lexer->getTokenList();
-    Parser parser(lexer->getFilename(), tokens);
+    Parser parser(lexer->getFilename(), tokens, lexer->getSourceLines());
     parser.parse();
 
     AssembledProgram program;
@@ -126,7 +126,16 @@ AssembledProgram assemble(std::istream& source)
     }
     else
     {
-        throw std::runtime_error("Failed to parse stream");
+        // No error dump for a stream, so the first diagnostic goes in the
+        // message itself (known_issues 69).
+        std::string message = "Failed to parse stream";
+        const std::vector<ParseError> &errors = parser.getErrors();
+        if (!errors.empty())
+        {
+            message += ": line " + std::to_string(errors.front().line) + ": " +
+                       errors.front().message;
+        }
+        throw std::runtime_error(message);
     }
 
     return program;

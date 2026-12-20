@@ -266,9 +266,7 @@
       "category": "system",
       "format": "fence",
       "summary": "Order memory accesses before the fence against those after it",
-      "example": "fence",
-      "support": "unsupported",
-      "reason": "Parses, but the code generator has no encoding for it and throws 'Invalid instruction type'."
+      "example": "fence"
     },
     "ecall": {
       "ext": "RV32I",
@@ -704,19 +702,17 @@
     },
     "fmv.x.s": {
       "ext": "F",
-      "category": "unsupported-name",
-      "support": "unsupported",
-      "useInstead": "fmv.x.w",
-      "reason": "The lexer does not accept this name ('Unexpected token'). The assembler accepts fmv.x.w.",
-      "summary": "Not accepted by this assembler. Write fmv.x.w."
+      "category": "float-move",
+      "format": "fmv.x.s rd, fs1",
+      "summary": "Old name of fmv.x.w; assembles to the same instruction",
+      "example": "fmv.x.s x5, f1"
     },
     "fmv.s.x": {
       "ext": "F",
-      "category": "unsupported-name",
-      "support": "unsupported",
-      "useInstead": "fmv.w.x",
-      "reason": "The lexer does not accept this name ('Unexpected token'). The assembler accepts fmv.w.x.",
-      "summary": "Not accepted by this assembler. Write fmv.w.x."
+      "category": "float-move",
+      "format": "fmv.s.x fd, rs1",
+      "summary": "Old name of fmv.w.x; assembles to the same instruction",
+      "example": "fmv.s.x f1, x5"
     },
     "mv.x.s": {
       "ext": "F",
@@ -1423,14 +1419,37 @@
       "summary": "rd = a one-hot mask saying what kind of number fs1 is",
       "example": "fclass.d x5, f1"
     },
+    "fence.i": {
+      "ext": "Zifencei",
+      "category": "system",
+      "format": "fence.i",
+      "summary": "Synchronise the instruction stream with earlier stores",
+      "example": "fence.i",
+      "caveat": "Partly supported: assembles and retires as a no-op, so a store to code is not made visible to fetch (stale instruction cache; the pipelines keep instructions already fetched). See known_issues 162; Phase 1b implements it."
+    },
     "fence_i": {
       "ext": "Zifencei",
       "category": "system",
       "format": "fence_i",
-      "summary": "Synchronise the instruction stream with earlier stores",
+      "summary": "Older spelling of fence.i; assembles to the same instruction",
       "example": "fence_i",
-      "support": "unsupported",
-      "reason": "Parses, but the code generator has no encoding for it ('Invalid instruction type'). Note the underscore: RISC-V spells it fence.i."
+      "caveat": "Partly supported: assembles and retires as a no-op, so a store to code is not made visible to fetch (stale instruction cache; the pipelines keep instructions already fetched). See known_issues 162; Phase 1b implements it."
+    },
+    "rdcycle": {
+      "ext": "pseudo",
+      "category": "pseudo",
+      "format": "rdcycle rd",
+      "summary": "rd = the cycle counter (CSR cycle, 0xC00)",
+      "example": "rdcycle x5",
+      "expandsTo": "csrrs rd, cycle, x0"
+    },
+    "rdinstret": {
+      "ext": "pseudo",
+      "category": "pseudo",
+      "format": "rdinstret rd",
+      "summary": "rd = instructions retired before this one (CSR instret, 0xC02)",
+      "example": "rdinstret x5",
+      "expandsTo": "csrrs rd, instret, x0"
     },
     "csrr": {
       "ext": "pseudo",

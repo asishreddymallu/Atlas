@@ -199,9 +199,13 @@ void RVSSProcessor::Execute()
     uint8_t opcode = current_instruction_ & 0b1111111;
     uint8_t funct3 = (current_instruction_ >> 12) & 0b111;
 
+    // SYSTEM, funct3 0: ecall is served; ebreak retires as a no-op (known_issues 120).
     if (opcode == 0b1110011 && funct3 == 0b000)
     {
-        HandleSyscall();
+        if (instruction_set::isEcall(current_instruction_))
+        {
+            HandleSyscall();
+        }
         return;
     }
 
@@ -441,7 +445,9 @@ void RVSSProcessor::ExecuteCsr()
 {
     uint8_t rs1 = (current_instruction_ >> 15) & 0b11111;
     uint16_t csr = (current_instruction_ >> 20) & 0xFFF;
-    uint64_t csr_val = registers_.ReadCsr(csr);
+    // Read in execute, before this step is counted: cycle and instret are
+    // the counts before this instruction (known_issues 117).
+    uint64_t csr_val = ReadCsrLive(csr, instructions_retired_);
 
     csr_target_address_ = csr;
     csr_old_value_ = csr_val;

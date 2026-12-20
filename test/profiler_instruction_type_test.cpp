@@ -81,11 +81,14 @@ const std::map<std::string, std::string> &pseudoOperands()
         {"bgt", "t0, t1, L"},  {"ble", "t0, t1, L"},  {"bgtu", "t0, t1, L"},
         {"bleu", "t0, t1, L"}, {"j", "L"},            {"jr", "t0"},
         {"ret", ""},           {"call", "L"},         {"tail", "L"},
-        {"fence", ""},         {"fence_i", ""},       {"csrr", "t0, fflags"},
+        {"fence", ""},         {"fence_i", ""},       {"fence.i", ""},
+        {"csrr", "t0, fflags"},
+        {"rdcycle", "t0"},
+        {"rdinstret", "t0"},
         {"csrw", "fflags, t0"}, {"csrs", "fflags, t0"}, {"csrc", "fflags, t0"},
         {"csrwi", "fflags, 1"}, {"csrsi", "fflags, 1"}, {"csrci", "fflags, 1"},
-        // Old names for fmv.x.w and fmv.w.x. They are in
-        // instruction_string_map only, with no syntax entry.
+        // Old names for fmv.x.w and fmv.w.x, accepted since Phase 1a
+        // (known_issues 54) and recorded as the canonical names.
         {"fmv.x.s", "t0, f1"}, {"fmv.s.x", "f1, t0"},
     };
     return m;
@@ -149,9 +152,9 @@ std::string programFor(const std::string &mnemonic, const std::string &operands)
            (operands.empty() ? "" : " " + operands) + "\n";
 }
 
-/// The file overload: the stream one opens a globals path for some
-/// instructions (branches, jal) and throws "Could not open the file"
-/// before any of them reach the profiler.
+/// The file overload, the one the app calls. (The stream overload used to
+/// throw "Could not open the file" for any line the parser rejected,
+/// known_issues 69.)
 AssembledProgram assembleText(const std::string &text)
 {
     static QTemporaryDir dir;
@@ -167,8 +170,11 @@ AssembledProgram assembleText(const std::string &text)
 
 std::string testName(const ::testing::TestParamInfo<std::string> &info)
 {
-    std::string name = info.param;
-    std::replace(name.begin(), name.end(), '.', '_');
+    // '_' is doubled before '.' becomes '_', so fence_i (fence__i) and
+    // fence.i (fence_i) stay distinct test names.
+    std::string name;
+    for (const char c : info.param)
+        name += (c == '_') ? std::string("__") : std::string(1, c == '.' ? '_' : c);
     return name;
 }
 } // namespace
@@ -183,17 +189,9 @@ TEST_P(ProfilerInstructionType, HasAProfilerType)
     std::string operands;
     ASSERT_TRUE(operandsFor(mnemonic, operands)) << "no operand template for " << mnemonic;
 
-    // Listed in the assembler's tables but rejected by its parser
-    // (known_issues 141), so they never reach the profiler. Pinned here: if
-    // one starts to assemble, this fails, and it has to earn a type below.
-    static const std::set<std::string> kListedButRejected = {"fence", "fence_i", "fmv.s.x",
-                                                             "fmv.x.s"};
-    if (kListedButRejected.count(mnemonic))
-    {
-        EXPECT_ANY_THROW(assembleText(programFor(mnemonic, operands)))
-            << mnemonic << " assembles now; remove it from kListedButRejected";
-        return;
-    }
+    // Every listed mnemonic assembles now. fence, fence_i, fmv.s.x and
+    // fmv.x.s were pinned here as listed but rejected until Phase 1a
+    // (known_issues 141).
 
     AssembledProgram program;
     try

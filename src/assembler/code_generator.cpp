@@ -124,9 +124,9 @@ uint32_t generateI3TypeMachineCode(const ICUnit &block)
     const auto &encoding = instruction_set::I3_type_instruction_encoding_map.at(block.getOpcode());
     const uint32_t rd = 0;
     const uint32_t rs1 = 0;
-    const uint32_t imm = 0;
+    const uint32_t funct12 = static_cast<uint32_t>(encoding.funct12.to_ulong());
     uint32_t machineCode = 0;
-    machineCode |= (imm << 20);
+    machineCode |= (funct12 << 20);
     machineCode |= (rs1 << 15);
     machineCode |= (encoding.funct3.to_ulong() << 12);
     machineCode |= (rd << 7);

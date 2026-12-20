@@ -173,6 +173,11 @@ const std::unordered_map<std::string, int> csr_to_address{
     {"fcsr", 0x003},
 };
 
+const std::unordered_map<std::string, int> counter_csr_to_address{
+    {"cycle", 0xC00},
+    {"instret", 0xC02},
+};
+
 const std::unordered_map<std::string, std::string> reg_alias_to_name = {
     {"zero", "x0"},       {"ra", "x1"},    {"sp", "x2"},     {"gp", "x3"},   {"tp", "x4"},
     {"t0", "x5"},         {"t1", "x6"},    {"t2", "x7"},     {"s0", "x8"},   {"fp", "x8"},

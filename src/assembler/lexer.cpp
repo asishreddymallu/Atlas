@@ -438,6 +438,11 @@ Token Lexer::getNextToken()
     }
 }
 
+const std::vector<std::string> &Lexer::getSourceLines() const
+{
+    return source_lines_;
+}
+
 std::vector<Token> Lexer::getTokenList()
 {
     while (std::getline(*input_, current_line_))
@@ -445,6 +450,7 @@ std::vector<Token> Lexer::getTokenList()
         pos_ = 0;
         column_number_ = 1;
         line_number_++;
+        source_lines_.push_back(current_line_);
         while (pos_ < current_line_.size())
         {
             Token token = getNextToken();

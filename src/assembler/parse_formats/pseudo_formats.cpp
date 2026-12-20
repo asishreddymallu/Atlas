@@ -80,7 +80,7 @@ bool Parser::parse_pseudo()
                 errors_.all_errors.emplace_back(errors::InvalidLabelRefError(
                     "Invalid label reference", "Expected: Label defined in .data section",
                     filename_, currentToken().line_number, currentToken().column_number,
-                    GetLineFromFile(filename_, currentToken().line_number)));
+                    sourceLine(currentToken().line_number)));
             }
             skipCurrentLine();
             // instruction_index_+=2;
@@ -272,7 +272,7 @@ bool Parser::parse_pseudo()
                 errors_.all_errors.emplace_back(errors::ImmediateOutOfRangeError(
                     "Immediate value out of range", "Expected: -2^63 <= imm <= 2^63 - 1", filename_,
                     currentToken().line_number, currentToken().column_number,
-                    GetLineFromFile(filename_, currentToken().line_number)));
+                    sourceLine(currentToken().line_number)));
             }
             skipCurrentLine();
             return true;
@@ -945,7 +945,7 @@ bool Parser::parse_pseudo()
                     errors_.all_errors.emplace_back(errors::ImmediateOutOfRangeError(
                         "Immediate value out of range", "Expected: -1048576 <= imm <= 1048575",
                         filename_, peekToken(1).line_number, peekToken(1).column_number,
-                        GetLineFromFile(filename_, peekToken(1).line_number)));
+                        sourceLine(peekToken(1).line_number)));
                     skipCurrentLine();
                     return true;
                 }
@@ -987,11 +987,11 @@ bool Parser::parse_pseudo()
         const Token &third = peekToken(3);
         const bool shape_ok =
             first.line_number == currentToken().line_number &&
-            first.type == (is_read ? TokenType::GP_REGISTER : TokenType::CSR_REGISTER) &&
+            (is_read ? first.type == TokenType::GP_REGISTER : isCsrOperand(first)) &&
             peekToken(2).line_number == currentToken().line_number &&
             peekToken(2).type == TokenType::COMMA &&
             third.line_number == currentToken().line_number &&
-            third.type == (is_read ? TokenType::CSR_REGISTER : operand_type) &&
+            (is_read ? isCsrOperand(third) : third.type == operand_type) &&
             (peekToken(4).type == TokenType::EOF_ ||
              peekToken(4).line_number != currentToken().line_number);
         if (!shape_ok)
@@ -1004,9 +1004,15 @@ bool Parser::parse_pseudo()
         block.setInstructionIndex(instruction_index_);
         if (is_read)
         {
+            const std::optional<uint32_t> csr = resolveCsrAddress(third);
+            if (!csr)
+            {
+                skipCurrentLine();
+                return true;
+            }
             block.setOpcode("csrrs");
             block.setRd(reg_alias_to_name.at(first.value));
-            block.setCsr(csr_to_address.at(third.value));
+            block.setCsr(*csr);
             block.setRs1("x0");
         }
         else
@@ -1014,9 +1020,15 @@ bool Parser::parse_pseudo()
             const std::string base = name == "csrw" || name == "csrwi"   ? "csrrw"
                                      : name == "csrs" || name == "csrsi" ? "csrrs"
                                                                          : "csrrc";
+            const std::optional<uint32_t> csr = resolveCsrAddress(first);
+            if (!csr)
+            {
+                skipCurrentLine();
+                return true;
+            }
             block.setOpcode(is_immediate ? base + "i" : base);
             block.setRd("x0");
-            block.setCsr(csr_to_address.at(first.value));
+            block.setCsr(*csr);
             if (is_immediate)
             {
                 const int64_t imm = std::stoll(third.value);
@@ -1029,7 +1041,7 @@ bool Parser::parse_pseudo()
                     errors_.all_errors.emplace_back(errors::ImmediateOutOfRangeError(
                         "Immediate value out of range", "Expected: 0 <= imm <= 31", filename_,
                         third.line_number, third.column_number,
-                        GetLineFromFile(filename_, third.line_number)));
+                        sourceLine(third.line_number)));
                     skipCurrentLine();
                     return true;
                 }
@@ -1039,7 +1051,42 @@ bool Parser::parse_pseudo()
             {
                 block.setRs1(reg_alias_to_name.at(third.value));
             }
+            // csrw / csrwi always write; csrs / csrc (and the i forms) only
+            // when the operand is not x0 / 0 (Zicsr).
+            const bool writes = base == "csrrw" ||
+                                (is_immediate ? block.getImm() != "0" : block.getRs1() != "x0");
+            if (rejectReadOnlyCsrWrite(*csr, first, writes))
+            {
+                skipCurrentLine();
+                return true;
+            }
         }
+        intermediate_code_.emplace_back(block, true);
+        instruction_number_line_number_mapping_[instruction_index_] = block.getLineNumber();
+        instruction_index_++;
+        skipCurrentLine();
+        return true;
+    }
+
+    // rdcycle rd = csrrs rd, cycle, x0; rdinstret rd = csrrs rd, instret, x0
+    // (known_issues 117).
+    else if (currentToken().value == "rdcycle" || currentToken().value == "rdinstret")
+    {
+        const Token &rd = peekToken(1);
+        if (rd.line_number != currentToken().line_number || rd.type != TokenType::GP_REGISTER ||
+            (peekToken(2).type != TokenType::EOF_ &&
+             peekToken(2).line_number == currentToken().line_number))
+        {
+            return false;
+        }
+        ICUnit block;
+        block.setLineNumber(currentToken().line_number);
+        block.setInstructionIndex(instruction_index_);
+        block.setOpcode("csrrs");
+        block.setRd(reg_alias_to_name.at(rd.value));
+        block.setCsr(static_cast<uint32_t>(
+            counter_csr_to_address.at(currentToken().value == "rdcycle" ? "cycle" : "instret")));
+        block.setRs1("x0");
         intermediate_code_.emplace_back(block, true);
         instruction_number_line_number_mapping_[instruction_index_] = block.getLineNumber();
         instruction_index_++;

@@ -1595,6 +1595,8 @@ by `instructions.json`.
 
 ## 52. FIXED (fclass): `fence`, `fence_i`, `fclass.s` and `fclass.d` have no code-generator path
 
+`fence` and `fence_i` were fixed later, in Phase 1a (`94d40cb`; see **141**).
+
 All four lex and parse cleanly and then throw out of the code generator
 with `Invalid instruction type: <name>`. `fence` and `fence_i` are
 declared `SyntaxType::PSEUDO`; `fclass.s` and `fclass.d` are
@@ -1672,7 +1674,7 @@ closes the `ret` branch.
 
 ---
 
-## 54. `fmv.s.x` and `fmv.x.s` are one line each from working
+## 54. FIXED: `fmv.s.x` and `fmv.x.s` are one line each from working
 
 Unlike the other 34 rejected aliases, these two are **already in the
 name-to-enum table**:
@@ -1691,9 +1693,18 @@ anything else sees them (`Unexpected token: fmv.x.s`).
 Recorded because it is a different kind of gap from the other 34, which
 have no machinery behind them at all.
 
+### Fixed
+
+In `58eeac7` (Phase 1a): both names are in `valid_instructions` and the
+syntax map, and `instruction_set::canonicalMnemonic` records them as
+`fmv.x.w` / `fmv.w.x`, so they encode, profile and trace as those.
+`instructions.json` offers both and their docs entries are supported.
+Test: `test/fmv_alias_test.cpp` (5), each word equal to its canonical
+form and each move run on a model.
+
 ---
 
-## 55. The fence-instruction spelling is `fence_i`, not `fence.i`
+## 55. FIXED: The fence-instruction spelling is `fence_i`, not `fence.i`
 
 `valid_instructions` and `instruction_syntax_map` carry **`fence_i`**
 with an underscore. The RISC-V spelling `fence.i` is absent everywhere,
@@ -1702,6 +1713,13 @@ so a reader who types the standard form gets `Unexpected token`.
 `fence_i` is also not offered by `instructions.json` and does not reach
 the code generator (see **52**), so the underscore spelling is currently
 unusable as well — but it is the one the tables name.
+
+### Fixed
+
+In `94d40cb` (Phase 1a): `fence.i` is accepted and encodes to
+`0x0000100F`; `fence_i` is kept as a spelling and recorded as `fence.i`.
+Both are offered by `instructions.json`. Test: `test/fence_test.cpp`
+(11), shared with **141**.
 
 ---
 
@@ -2033,7 +2051,7 @@ changing the regex; both deserve their own change and their own controls.
 
 ---
 
-## 59. A label named like a register cannot be referenced, and the error says "Could not open the file"
+## 59. Message FIXED, label collision open: A label named like a register cannot be referenced, and the error says "Could not open the file"
 
 Two defects stacked: a name collision that makes a valid-looking
 program fail, and an error path that replaces the real complaint with a
@@ -2172,6 +2190,17 @@ and make the error sites use the source text the lexer already holds
 rather than re-reading the file (part 2); the second would repair every
 in-memory diagnostic at once.
 
+
+### Message fixed, collision open
+
+Part 2 is fixed in `cf4dd92` (Phase 1a), with **69**: error sites take
+the line from the source text the lexer already holds
+(`Parser::sourceLine`), so an in-memory assembly reports the parser's own
+message, not "Could not open the file". Test:
+`test/stream_parse_error_test.cpp` (6).
+
+Part 1, the label-named-like-a-register collision, is still open
+(decided in Phase 1a planning).
 
 ---
 
@@ -3094,7 +3123,7 @@ build and a spurious re-configure, not a correctness problem.
 
 ---
 
-## 69. `assemble(std::istream&)` reports every parse error as "Could not open the file."
+## 69. FIXED: `assemble(std::istream&)` reports every parse error as "Could not open the file."
 
 The in-memory overload (`src/assembler/assembler.cpp:104`) exists so the
 editor and tests can assemble without touching disk. It lexes and parses
@@ -3144,6 +3173,14 @@ either pass the line text the lexer already has, or let `GetLineFromFile`
 return an empty string instead of throwing when the file cannot be
 opened. Not done here — it touches every error construction site in the
 parser.
+
+### Fixed
+
+In `cf4dd92` (Phase 1a), the first of the two options: the lexer keeps
+the source lines, the parser takes them, and all 38 error sites read
+`Parser::sourceLine`, which falls back to the file and never throws. The
+stream overload reports `Failed to parse stream: line N: <first
+message>`. Test: `test/stream_parse_error_test.cpp` (6).
 
 ---
 
@@ -5852,7 +5889,7 @@ Measured after E5 on all five models (`Fflags/Accrual`): `fdiv.s 1, 0` then `fsw
 
 ---
 
-## 117. `cycle`, `instret` and numeric CSR addresses do not assemble
+## 117. FIXED: `cycle`, `instret` and numeric CSR addresses do not assemble
 
 Only `fflags`, `frm` and `fcsr` are CSR names (`csr_to_address`,
 `registers.cpp:170`).
@@ -5862,6 +5899,40 @@ Only `fflags`, `frm` and `fcsr` are CSR names (`csr_to_address`,
 
 Recorded in E4 as decided, not implemented. `rdcycle`/`rdinstret`
 would need both the names and live counters.
+
+### Fixed
+
+In `a25be3b` (Phase 1a). Test: `test/csr_counters_test.cpp` (26).
+
+- **Names.** `cycle` (0xC00) and `instret` (0xC02) are accepted at the
+  four CSR operand sites only (`counter_csr_to_address`). They are not
+  lexer keywords, so labels named `cycle:` and `instret:` still work.
+  `rdcycle rd` / `rdinstret rd` are `csrrs rd, 0xC00/0xC02, x0`.
+- **Numbers.** Accepted only for a CSR Atlas implements: 0x001-0x003,
+  0xC00, 0xC02. Any other address in 0..0xFFF is "CSR 0x340 is not
+  implemented in Atlas"; above 0xFFF is "CSR address out of range".
+- **Read-only.** Writing an address with bits [11:10] == 0b11 is a parse
+  error, e.g. "cycle (0xC00) is read-only": csrrw/csrrwi always write,
+  csrrs/csrrc(i) and csrs/csrc(i) when rs1/uimm != 0. `csrr` and
+  `rdcycle` stay legal.
+- **Live values** (`ProcessorBase::ReadCsrLive`):
+  - `instret` is the count before the reading instruction retires (the
+    Zicsr rule), on every model.
+  - `cycle` is read where the model serves the CSR instruction: **rvss in
+    execute**, before that step is counted; **the pipelines in
+    writeback**, before that cycle is counted.
+
+Pinned on all 5 models for `addi` x3; `csrr x5, instret`; `csrr x6,
+cycle`; `rdinstret x7`; `rdcycle x8`:
+
+| model | x5 (instret) | x6 (cycle) | x7 (instret) | x8 (cycle) |
+|---|---|---|---|---|
+| rvss | 3 | 4 | 5 | 6 |
+| rv5s HF, HNF, NHF, NHNF | 3 | 12 | 5 | 22 |
+
+On the pipelines instruction 3 reaches WB in cycle 7; each CSR
+instruction flushes the younger stages and refetches pc + 4, so the next
+reaches WB 5 cycles later (7, 12, 17, 22).
 
 ---
 
@@ -5889,7 +5960,7 @@ Today that is harmless. `serve_csr_at_writeback` (`rv5s_processor_base.cpp:814`)
 
 ---
 
-## 120. `ebreak` assembles to `0x00001073`, a CSR instruction
+## 120. FIXED: `ebreak` assembles to `0x00001073`, a CSR instruction
 
 **Asked, not decided (E6).** The encoder's row has funct3 `001` (`instructions.cpp:579`, and `:55`). The spec's `ebreak` is `0x00100073`: funct3 0, imm 1. The disassembler already expects the spec form (`instructions.cpp:1716`).
 
@@ -5898,6 +5969,15 @@ As assembled, `ebreak` executes as `csrrw x0, 0x000, x0`, a write of 0 to CSR 0 
 Fixing the encoding changes what an `ebreak` does on every model. The models test SYSTEM with funct3 0 for the syscall path, so it would then be served like an `ecall` unless that path checks imm. What should `ebreak` do (halt, breakpoint, or nothing)? That is a design decision.
 
 `test/hazard_tables_test.cpp` checks the table on the spec word and prints the assembled word.
+
+### Fixed
+
+In `405ab74` (Phase 1a): `ebreak` encodes through the I3 table with
+funct12 = 1, giving `0x00100073`. Decided: it retires as a no-op on every
+model (the syscall path serves only imm == 0, and the pipelines do not
+flush for it). Pausing the run like a breakpoint is Phase 1b.
+`hazard_tables_test.cpp` now uses the assembled word. Test:
+`test/ebreak_test.cpp` (13).
 
 ---
 
@@ -6065,7 +6145,7 @@ StopWhile and SteppingOntoARead, 20 cases, all red before.
 
 ---
 
-## 141. `fence`, `fence_i`, `fmv.s.x` and `fmv.x.s` are listed as instructions but do not assemble
+## 141. FIXED: `fence`, `fence_i`, `fmv.s.x` and `fmv.x.s` are listed as instructions but do not assemble
 
 All four are in the assembler's tables:
 - `fence` and `fence_i` are in `valid_instructions`
@@ -6086,6 +6166,18 @@ enumerates every mnemonic in those maps. All four are pinned there as
 its case fails until it is given a profiler type.
 
 Not fixed: assembler work, outside a UI stage.
+
+### Fixed
+
+In Phase 1a: `fmv.s.x` / `fmv.x.s` in `58eeac7` (see **54**); `fence`,
+`fence.i` and `fence_i` in `94d40cb`, encoded through the I3 table
+(`fence` = `0x0FF0000F`, pred = succ = iorw; `fence.i` = `0x0000100F`).
+The models already decode opcode 0001111 as a no-op. `fence` with
+explicit operands (`fence rw, rw`) is not supported yet and says so.
+`kListedButRejected` is gone. A no-op is not enough for `fence.i`: see
+**162**. Tests: `test/fence_test.cpp` (11),
+`test/fmv_alias_test.cpp` (5). The unused `fence` / `fence_i` rows in
+`PseudoInstructions` are removed in the Phase 1a docs commit.
 
 ---
 
@@ -6512,3 +6604,84 @@ Profiler tab has no cache rows, the CLI (`cli/`) prints no cache
 statistics, and no dump or export (`vm_state/*.json`, the trace JSON)
 carries the hit rate. Any future display, CLI line or export of it must
 multiply by 100 if it adds a "%".
+
+---
+
+## 161. rvss overwrites `VM_EXIT` after an exit ecall
+
+**Open, for Phase 1b (`fix/runtime`).** An `ecall` with a7 = 10 sets
+`output_status_ = "VM_EXIT"` and `exit_cycle_` in `ServeSyscall`
+(`processor_base.cpp:652`, `:660`). The exit itself works on rvss: the
+program stops and the instruction after the ecall never runs.
+
+But rvss then finishes the step and sets the status from the PC alone,
+replacing `VM_EXIT`:
+- `DebugRun`: `rvss_processor.cpp:952-961` writes `VM_STEP_COMPLETED`, or
+  `VM_LAST_INSTRUCTION_STEPPED` at the end of the text.
+- `Step`: the same pair at `:1015-1024`.
+
+The four rv5s models keep `VM_EXIT`.
+
+**Measured** in Phase 1a (`test/ebreak_test.cpp`, first version): `li a7, 10;
+li a0, 3; ecall; addi x5, x0, 7` gives x5 = 0 on all five models, but
+`output_status_` is `VM_STEP_COMPLETED` on rvss and `VM_EXIT` on h_f, h_nf,
+nh_f and nh_nf.
+
+Who is exposed: anything that reads `output_status_` to learn that the
+program exited. On rvss it cannot tell an exit from an ordinary step. The
+test checks `exit_cycle_.has_value()` instead, which is right on all five.
+
+Fix idea: leave the status alone in those two branches when the step was
+served as an exit (`exit_cycle_` set during the step).
+
+---
+
+## 162. `fence.i` does not make stores to code visible
+
+**Open, for Phase 1b (`fix/runtime`).** Since Phase 1a `fence.i` (and its
+spelling `fence_i`) assembles to `0x0000100F` and retires as a no-op on
+every model. Zifencei requires that after `fence.i` the hart fetches the
+instructions that earlier stores wrote. Atlas does not, for two reasons:
+
+- Fetch reads through `MemoryController::instruction_cache_` (backed by
+  L2), while stores go to the write-back `l1_cache_`
+  (`memory_controller.cpp:5-10`, `:95-98`). Nothing writes the data cache
+  back or invalidates the instruction cache, so a line already in the
+  I-cache keeps the old word.
+- The pipelines have younger instructions already fetched in IF and ID, and
+  `fence.i` does not flush them.
+
+Found by `/code-review` on `main..fix/assembler`.
+
+**Measured** in Phase 1a. Each program stores the word for
+`addi x10, x0, 2` over a later `addi x10, x0, 1`, runs `fence.i`, then
+reaches the rewritten instruction. The spec answer is x10 = 2.
+
+| probe | rvss | h_f, h_nf, nh_f, nh_nf |
+|---|---|---|
+| 1. target not fetched before the store, straight-line fall-through | **2** (new word) | **1** (old word, prefetched in IF/ID) |
+| 2. target ran once, rewritten, `fence.i`, jump back to it | **1** (stale I-cache line) | **1** (stale I-cache line) |
+
+rvss passes probe 1 only because the target's cache line is first fetched
+after the store. Probe 2's jump refetches on every model, so its failure is
+the I-cache alone.
+
+Pinned as `FenceRuns.FenceI_CurrentLimitation_StoreBeforeTheTargetIsFetched`
+and `..._StoreAfterTheTargetWasFetched` in `test/fence_test.cpp`. Phase 1b
+flips both to 2 on every model.
+
+**The fix has three parts:**
+1. Pipelines: serve `fence.i` like a CSR instruction, flushing the younger
+   stages and refetching from pc + 4 (same cost in bubbles; see **123**,
+   **143**).
+2. Every model: write back the L1 data cache and invalidate the
+   instruction cache on `fence.i`.
+3. A cache invalidate that keeps the statistics and works with Undo.
+   `Cache::flush()` cannot be used as it is: it calls `reset()`, which
+   zeroes the hit, miss, write-back and eviction counts and clears the
+   access history (`cache.cpp:675-712`). This is the same cache-Undo code
+   as **83**.
+
+`instruction_docs.json` carries a caveat on `fence.i` and `fence_i` that
+cites this entry.
+

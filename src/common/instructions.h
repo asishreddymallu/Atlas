@@ -252,10 +252,10 @@ struct I3TypeInstructionEncoding
 {
     std::bitset<7> opcode;
     std::bitset<3> funct3;
-    std::bitset<7> funct7;
+    std::bitset<12> funct12; ///< bits 31:20: 0 for ecall, 1 for ebreak
 
-    I3TypeInstructionEncoding(unsigned int opcode, unsigned int funct3, unsigned int funct7)
-        : opcode(opcode), funct3(funct3), funct7(funct7)
+    I3TypeInstructionEncoding(unsigned int opcode, unsigned int funct3, unsigned int funct12)
+        : opcode(opcode), funct3(funct3), funct12(funct12)
     {
     }
 };
@@ -513,6 +513,16 @@ bool isValidFDSTypeInstruction(const std::string &instruction);
 
 bool isFInstruction(const uint32_t &instruction);
 bool isDInstruction(const uint32_t &instruction);
+
+/// ecall: SYSTEM, funct3 0, funct12 0. The only SYSTEM instruction served as
+/// a syscall; ebreak (funct12 1) shares funct3 0 and retires as a no-op
+/// (known_issues 120).
+bool isEcall(uint32_t instruction);
+
+/// The instruction an accepted alternative spelling assembles as, e.g.
+/// fmv.x.s -> fmv.x.w (known_issues 54), fence_i -> fence.i (55); any other
+/// mnemonic unchanged.
+std::string canonicalMnemonic(const std::string &mnemonic);
 
 /**
  * @brief True when this instruction reads an INTEGER register as rs1.

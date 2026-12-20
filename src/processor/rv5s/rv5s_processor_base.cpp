@@ -700,11 +700,15 @@ void RV5StageVM_Base::pipeline_writeback()
     }
 
     // ecall and ebreak (SYSTEM, funct3 0 - the same test rvss uses). They
-    // write no register; the service is the whole of what they do.
+    // write no register. An ecall is served (and flushes); an ebreak retires
+    // as a no-op, with no service and no flush (known_issues 120).
     if ((mem_wb_reg_.instruction & 0b1111111) == 0b1110011 &&
         ((mem_wb_reg_.instruction >> 12) & 0b111) == 0b000)
     {
-        serve_syscall_at_writeback();
+        if (instruction_set::isEcall(mem_wb_reg_.instruction))
+        {
+            serve_syscall_at_writeback();
+        }
         return;
     }
 
@@ -853,7 +857,11 @@ void RV5StageVM_Base::serve_csr_at_writeback()
     // through rd, but they are the spec's rules.
     const bool reads = !(kind == 0b01 && rd == 0);
     const bool writes = kind == 0b01 || rs1 != 0;
-    const uint64_t old_value = registers_.ReadCsr(csr);
+    // Read in writeback, before this cycle is counted. instructions_retired_
+    // already includes this instruction (pipeline_writeback counts it
+    // first), so instret is one less: the count before it (known_issues 117).
+    const uint64_t retired_before = instructions_retired_ > 0 ? instructions_retired_ - 1 : 0;
+    const uint64_t old_value = ReadCsrLive(csr, retired_before);
 
     if (writes)
     {
@@ -865,7 +873,8 @@ void RV5StageVM_Base::serve_csr_at_writeback()
             value = old_value & ~operand;
         registers_.WriteCsr(csr, value);
         // Recorded on fcsr, which holds fflags and frm too, so Undo
-        // restores whichever view was written.
+        // restores whichever view was written. The other CSRs the assembler
+        // accepts, cycle and instret, are read-only and never get here.
         const uint64_t new_fcsr = registers_.ReadCsr(0x003);
         if (csr <= 0x003 && old_fcsr != new_fcsr)
             current_delta_.register_changes.push_back({0x003, 1, old_fcsr, new_fcsr});
@@ -1350,7 +1359,10 @@ RedirectKind wbRedirect(const MEM_WB_Register &wb)
 {
     if (wb.pc == INVALID_PC || (wb.instruction & 0b1111111) != 0b1110011)
         return RedirectKind::None;
-    return ((wb.instruction >> 12) & 0b111) == 0 ? RedirectKind::Ecall : RedirectKind::Csr;
+    if (((wb.instruction >> 12) & 0b111) != 0)
+        return RedirectKind::Csr;
+    // An ebreak is not served and flushes nothing (known_issues 120).
+    return instruction_set::isEcall(wb.instruction) ? RedirectKind::Ecall : RedirectKind::None;
 }
 } // namespace
 

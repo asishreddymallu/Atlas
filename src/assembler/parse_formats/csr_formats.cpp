@@ -9,6 +9,7 @@
 #include "utils/utils.h"
 #include "processor/registers.h"
 
+#include <optional>
 #include <string>
 namespace Atlas
 {
@@ -19,7 +20,7 @@ bool Parser::parse_O_GPR_C_CSR_C_GPR()
         peekToken(2).line_number == currentToken().line_number &&
         peekToken(2).type == TokenType::COMMA &&
         peekToken(3).line_number == currentToken().line_number &&
-        peekToken(3).type == TokenType::CSR_REGISTER &&
+        isCsrOperand(peekToken(3)) &&
         peekToken(4).line_number == currentToken().line_number &&
         peekToken(4).type == TokenType::COMMA &&
         peekToken(5).line_number == currentToken().line_number &&
@@ -35,9 +36,16 @@ bool Parser::parse_O_GPR_C_CSR_C_GPR()
 
         reg = reg_alias_to_name.at(peekToken(1).value);
         block.setRd(reg);
-        uint32_t csr_value = csr_to_address.at(peekToken(3).value);
-        block.setCsr(csr_value);
+        const std::optional<uint32_t> csr_value = resolveCsrAddress(peekToken(3));
         reg = reg_alias_to_name.at(peekToken(5).value);
+        // csrrs / csrrc with rs1 = x0 only read (Zicsr); csrrw always writes.
+        const bool writes = block.getOpcode() == "csrrw" || reg != "x0";
+        if (!csr_value || rejectReadOnlyCsrWrite(*csr_value, peekToken(3), writes))
+        {
+            skipCurrentLine();
+            return true;
+        }
+        block.setCsr(*csr_value);
         block.setRs1(reg);
 
         skipCurrentLine();
@@ -56,7 +64,7 @@ bool Parser::parse_O_GPR_C_CSR_C_I()
         peekToken(2).line_number == currentToken().line_number &&
         peekToken(2).type == TokenType::COMMA &&
         peekToken(3).line_number == currentToken().line_number &&
-        peekToken(3).type == TokenType::CSR_REGISTER &&
+        isCsrOperand(peekToken(3)) &&
         peekToken(4).line_number == currentToken().line_number &&
         peekToken(4).type == TokenType::COMMA &&
         peekToken(5).line_number == currentToken().line_number &&
@@ -72,8 +80,13 @@ bool Parser::parse_O_GPR_C_CSR_C_I()
 
         reg = reg_alias_to_name.at(peekToken(1).value);
         block.setRd(reg);
-        uint32_t csr_value = csr_to_address.at(peekToken(3).value);
-        block.setCsr(csr_value);
+        const std::optional<uint32_t> csr_value = resolveCsrAddress(peekToken(3));
+        if (!csr_value)
+        {
+            skipCurrentLine();
+            return true;
+        }
+        block.setCsr(*csr_value);
         int64_t imm = std::stoll(peekToken(5).value);
         if (0 <= imm && imm <= 31)
         {
@@ -85,7 +98,14 @@ bool Parser::parse_O_GPR_C_CSR_C_I()
             errors_.all_errors.emplace_back(errors::ImmediateOutOfRangeError(
                 "Immediate value out of range", "Expected:0 <= imm <= 31", filename_,
                 peekToken(5).line_number, peekToken(5).column_number,
-                GetLineFromFile(filename_, peekToken(5).line_number)));
+                sourceLine(peekToken(5).line_number)));
+            skipCurrentLine();
+            return true;
+        }
+        // csrrsi / csrrci with uimm = 0 only read (Zicsr); csrrwi always writes.
+        if (rejectReadOnlyCsrWrite(*csr_value, peekToken(3),
+                                   block.getOpcode() == "csrrwi" || imm != 0))
+        {
             skipCurrentLine();
             return true;
         }

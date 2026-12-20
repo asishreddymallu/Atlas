@@ -277,13 +277,9 @@ TEST_P(HazardTables, SourcesAndDestinationMatchTheSpec)
 
     for (std::size_t i = 0; i < c.rows.size(); ++i)
     {
-        // ebreak assembles to 0x00001073 (funct3 001, a CSR instruction), not the
-        // spec's 0x00100073 (known_issues 120). The table is checked on the
-        // spec word; the encoding is recorded, not asserted, until 120 is decided.
-        const bool ebreak = std::string(c.mnemonic) == "ebreak";
-        if (ebreak && words[i] != 0x00100073u)
-            std::cout << "known_issues 120: ebreak encodes as " << hex(words[i], 8) << "\n";
-        const uint32_t w = ebreak ? 0x00100073u : words[i];
+        // ebreak is checked on its assembled word now that it is the spec's
+        // 0x00100073 (known_issues 120; ebreak_test.cpp pins the encoding).
+        const uint32_t w = words[i];
         const Row &want = c.rows[i];
         const std::string where = std::string(c.line) + " word " + std::to_string(i) + " " + hex(w, 8);
 

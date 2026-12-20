@@ -52,7 +52,7 @@ std::unordered_map<Instruction, InstructionEncoding> instruction_encoding_map = 
     {Instruction::kremuw, {0b0111011, -1, 0b111, -1, -1, 0b0000001}},
 
     {Instruction::kecall, {0b1110011, -1, 0b000, -1, -1, 0b0000000}},
-    {Instruction::kebreak, {0b1110011, -1, 0b001, -1, -1, 0b0000000}},
+    {Instruction::kebreak, {0b1110011, -1, 0b000, -1, -1, 0b0000000}}, // imm 1 (known_issues 120)
 
     {Instruction::kslli, {0b0010011, -1, 0b001, -1, -1, 0b0000000}},
     {Instruction::ksrli, {0b0010011, -1, 0b101, -1, -1, 0b0000000}},
@@ -360,7 +360,7 @@ static const std::unordered_set<std::string> valid_instructions = {
 
     "la", "nop", "li", "mv", "not", "neg", "negw", "sext.w", "seqz", "snez", "sltz", "sgtz", "beqz",
     "bnez", "blez", "bgez", "bltz", "bgtz", "bgt", "ble", "bgtu", "bleu", "j", "jr", "ret", "call",
-    "tail", "fence", "fence_i", "csrr", "csrw", "csrs", "csrc", "csrwi", "csrsi", "csrci",
+    "tail", "fence", "fence.i", "fence_i", "csrr", "csrw", "csrs", "csrc", "csrwi", "csrsi", "csrci", "rdcycle", "rdinstret",
 
     "mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu", "mulw", "divw", "divuw", "remw",
     "remuw",
@@ -370,6 +370,7 @@ static const std::unordered_set<std::string> valid_instructions = {
     "fdiv.s", "fsqrt.s", "fsgnj.s", "fsgnjn.s", "fsgnjx.s", "fmin.s", "fmax.s", "fcvt.w.s",
     "fcvt.wu.s", "fmv.x.w", "feq.s", "flt.s", "fle.s", "fclass.s", "fcvt.s.w", "fcvt.s.wu",
     "fmv.w.x", "fcvt.l.s", "fcvt.lu.s", "fcvt.s.l", "fcvt.s.lu",
+    "fmv.x.s", "fmv.s.x", // old names of fmv.x.w / fmv.w.x (known_issues 54)
 
     // RV64D
     "fld", "fsd", "fmadd.d", "fmsub.d", "fnmsub.d", "fnmadd.d", "fadd.d", "fsub.d", "fmul.d",
@@ -429,7 +430,10 @@ static const std::unordered_set<std::string> I1TypeInstructions = {
 static const std::unordered_set<std::string> I2TypeInstructions = {"slli",  "srli",  "srai",
                                                                    "slliw", "srliw", "sraiw"};
 
-static const std::unordered_set<std::string> I3TypeInstructions = {"ecall", "ebreak"};
+// fence and fence.i are encoded here too: like ecall/ebreak they have no
+// register operands, only opcode, funct3 and funct12 (known_issues 55, 141).
+static const std::unordered_set<std::string> I3TypeInstructions = {"ecall", "ebreak", "fence",
+                                                                   "fence.i"};
 
 static const std::unordered_set<std::string> STypeInstructions = {"sb", "sh", "sw", "sd"};
 
@@ -443,8 +447,8 @@ static const std::unordered_set<std::string> JTypeInstructions = {"jal"};
 static const std::unordered_set<std::string> PseudoInstructions = {
     "la",   "nop",  "li",   "mv",   "not",  "neg",  "negw", "sext.w", "seqz",    "snez",
     "sltz", "sgtz", "beqz", "bnez", "blez", "bgez", "bltz", "bgtz",   "bgt",     "ble",
-    "bgtu", "bleu", "j",    "jr",   "ret",  "call", "tail", "fence",  "fence_i",
-    "csrr", "csrw", "csrs", "csrc", "csrwi", "csrsi", "csrci",
+    "bgtu", "bleu", "j",    "jr",   "ret",  "call", "tail",
+    "csrr", "csrw", "csrs", "csrc", "csrwi", "csrsi", "csrci", "rdcycle", "rdinstret",
 };
 
 static const std::unordered_set<std::string> BaseExtensionInstructions = {
@@ -575,8 +579,14 @@ std::unordered_map<std::string, I1TypeInstructionEncoding> I1_type_instruction_e
 };
 
 std::unordered_map<std::string, I3TypeInstructionEncoding> I3_type_instruction_encoding_map = {
-    {"ecall", {0b1110011, 0b000, 0b0000000}},  // O
-    {"ebreak", {0b1110011, 0b001, 0b0000000}}, // O
+    // funct12 (bits 31:20) is what tells them apart: ebreak is 0x00100073,
+    // not funct3 001, which is csrrw (known_issues 120).
+    {"ecall", {0b1110011, 0b000, 0b000000000000}},  // O
+    {"ebreak", {0b1110011, 0b000, 0b000000000001}}, // O
+    // fence: fm 0000, pred = succ = iorw (0x0FF0000F). Explicit pred/succ
+    // operands are not supported yet. fence.i: 0x0000100F (Zifencei).
+    {"fence", {0b0001111, 0b000, 0b000011111111}},   // O
+    {"fence.i", {0b0001111, 0b001, 0b000000000000}}, // O
 };
 
 std::unordered_map<std::string, I2TypeInstructionEncoding> I2_type_instruction_encoding_map = {
@@ -836,7 +846,8 @@ std::unordered_map<std::string, std::vector<SyntaxType>> instruction_syntax_map 
     {"csrrci", {SyntaxType::O_GPR_C_CSR_C_I}},
 
     {"fence", {SyntaxType::O}},
-    {"fence_i", {SyntaxType::O}},
+    {"fence.i", {SyntaxType::O}},
+    {"fence_i", {SyntaxType::O}}, // recorded as fence.i by parse_O
 
     ///////////////////////////////////////////////////////////////////////////////////
 
@@ -867,9 +878,9 @@ std::unordered_map<std::string, std::vector<SyntaxType>> instruction_syntax_map 
     {"ret", {SyntaxType::PSEUDO}},
     {"call", {SyntaxType::PSEUDO}},
     {"tail", {SyntaxType::PSEUDO}},
-    {"fence", {SyntaxType::PSEUDO}},
-    {"fence_i", {SyntaxType::PSEUDO}},
     {"csrr", {SyntaxType::PSEUDO}},
+    {"rdcycle", {SyntaxType::PSEUDO}},
+    {"rdinstret", {SyntaxType::PSEUDO}},
     {"csrw", {SyntaxType::PSEUDO}},
     {"csrs", {SyntaxType::PSEUDO}},
     {"csrc", {SyntaxType::PSEUDO}},
@@ -926,6 +937,9 @@ std::unordered_map<std::string, std::vector<SyntaxType>> instruction_syntax_map 
                                             // from an f (floating-point) register into an x
                                             // (integer) register without conversion
     {"fmv.w.x", {SyntaxType::O_FPR_C_GPR}}, // f[n][0:31] to x[m][0:31],
+    // Old names, recorded as fmv.x.w / fmv.w.x by the parser (known_issues 54).
+    {"fmv.x.s", {SyntaxType::O_GPR_C_FPR}},
+    {"fmv.s.x", {SyntaxType::O_FPR_C_GPR}},
 
     {"fcvt.w.s", {SyntaxType::O_GPR_C_FPR, SyntaxType::O_GPR_C_FPR_C_RM}},  // f32->int32
     {"fcvt.wu.s", {SyntaxType::O_GPR_C_FPR, SyntaxType::O_GPR_C_FPR_C_RM}}, // f32->uint32
@@ -1285,13 +1299,17 @@ std::string getExpectedSyntaxes(const std::string &opcode)
         {"call", "call <text label>"},
         {"tail", "tail <text label>"},
         {"csrr", "csrr <reg>, <csr>"},
+        {"rdcycle", "rdcycle <reg>"},
+        {"rdinstret", "rdinstret <reg>"},
         {"csrw", "csrw <csr>, <reg>"},
         {"csrs", "csrs <csr>, <reg>"},
         {"csrc", "csrc <csr>, <reg>"},
         {"csrwi", "csrwi <csr>, <0..31>"},
         {"csrsi", "csrsi <csr>, <0..31>"},
         {"csrci", "csrci <csr>, <0..31>"},
-        {"fence", "fence"}};
+        {"fence", "fence (explicit pred/succ operands, e.g. fence rw, rw, are not supported yet)"},
+        {"fence.i", "fence.i"},
+        {"fence_i", "fence_i"}};
 
     auto opcodeIt = opcodeSyntaxMap.find(opcode);
     if (opcodeIt != opcodeSyntaxMap.end())
@@ -1390,6 +1408,25 @@ InstructionType getInstructionType(const std::string &instruction)
 /*TODO
 remove this ugly function we will store the original instruction line in ICUnit during parsing
 and use it in the proccessor ui*/
+std::string canonicalMnemonic(const std::string &mnemonic)
+{
+    // Old spellings the assembler accepts, mapped to the instruction they
+    // assemble as. Nothing past the parser sees the old name.
+    static const std::unordered_map<std::string, std::string> kAliases = {
+        {"fmv.x.s", "fmv.x.w"},
+        {"fmv.s.x", "fmv.w.x"},
+        {"fence_i", "fence.i"}, // the spelling the tables used (known_issues 55)
+    };
+    const auto it = kAliases.find(mnemonic);
+    return it == kAliases.end() ? mnemonic : it->second;
+}
+
+bool isEcall(uint32_t instruction)
+{
+    return (instruction & 0b1111111) == 0b1110011 && ((instruction >> 12) & 0b111) == 0 &&
+           (instruction >> 20) == 0;
+}
+
 std::string disassemble(uint32_t instruction)
 {
     if (instruction == 0 || instruction == 0x13)
@@ -1707,6 +1744,13 @@ std::string disassemble(uint32_t instruction)
         return "jal " + xr(rd) + ", " + std::to_string(immJ());
     case 0b1100111:
         return "jalr " + xr(rd) + ", " + std::to_string(immI()) + "(" + xr(rs1) + ")";
+
+    case 0b0001111: // MISC-MEM: fence (funct3 0), fence.i (funct3 1)
+        if (funct3 == 0)
+            return "fence";
+        if (funct3 == 1)
+            return "fence.i";
+        break;
 
     case 0b1110011:
     { // ecall/ebreak/CSR

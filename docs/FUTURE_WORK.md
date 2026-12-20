@@ -18,16 +18,10 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 | 5 | Six errors from the second resolution pass report no column. |
 | 6 | Columns count bytes, not characters, so a non-ASCII character shifts every later column. |
 | 8 | A custom pseudo-instruction whose expansion uses ", " is silently skipped. |
-| 54 | `fmv.s.x` and `fmv.x.s` are in the name table but not in the syntax map, so the lexer rejects them. |
-| 55 | The fence-instruction spelling in the tables is `fence_i`, not the standard `fence.i`. |
-| 59 | A label named like a register cannot be referenced, and the in-memory path reports "Could not open the file". |
-| 69 | `assemble(std::istream&)` reports every parse error as "Could not open the file". |
+| 59 | A label named like a register cannot be referenced. (The "Could not open the file" message is fixed.) |
 | 71 | A single-precision value is zero-extended in an f register, not NaN-boxed. |
 | 77 | `li` of a large constant is a dependent chain that the no-hazard pipelines run without stalling. |
 | 113 | The RMM rounding mode (round to nearest, ties to max magnitude) is not implemented. |
-| 117 | `cycle`, `instret` and numeric CSR addresses do not assemble, and nothing counts into them. |
-| 120 | `ebreak` assembles to `0x00001073`, a CSR instruction. What `ebreak` should do is undecided. |
-| 141 | `fence`, `fence_i`, `fmv.s.x` and `fmv.x.s` are listed as instructions but do not assemble. |
 
 ## Pipelines and timing
 
@@ -52,12 +46,14 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 | 99 | Stopping a paused run makes the old processor clock once more, and that clock can arrive after a processor switch. The stage selection guards against it; the entry records no general fix. |
 | 100 | The single-cycle stage cell shows the wrong instruction after Undo (same root cause as 97). |
 | 112 | Undoing an ecall read does not give the input back, so stepping it again waits for input. |
+| 161 | After an exit ecall, rvss overwrites `VM_EXIT` with `VM_STEP_COMPLETED`, so `output_status_` does not show the exit (Phase 1b). |
 
 ## Caches
 
 | # | Open item |
 | --- | --- |
 | 83 | The cache's own undo history is never called, so Undo doubles the hit, miss and eviction counters. |
+| 162 | `fence.i` does not make stores to code visible: the I-cache is never invalidated, and the pipelines do not flush what they already fetched. |
 | 130 | A no-write-allocate store miss reaches the next level as four byte writes, so L2 counts four misses (asked, not decided). |
 | 131 | `CacheConfig::lineCount` holds the number of sets, and the UI's "2^n Lines" sets it. Only the label and field name are wrong. |
 | 132 | The pipelines count wrong-path instruction fetches in the instruction cache (what hardware does; recorded). |

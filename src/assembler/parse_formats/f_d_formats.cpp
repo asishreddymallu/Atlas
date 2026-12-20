@@ -266,7 +266,7 @@ bool Parser::parse_O_FPR_C_GPR()
          peekToken(4).line_number != currentToken().line_number))
     {
         ICUnit block;
-        block.setOpcode(currentToken().value);
+        block.setOpcode(instruction_set::canonicalMnemonic(currentToken().value));
         block.setLineNumber(currentToken().line_number);
         block.setInstructionIndex(instruction_index_);
         std::string reg;
@@ -334,7 +334,7 @@ bool Parser::parse_O_GPR_C_FPR()
          peekToken(4).line_number != currentToken().line_number))
     {
         ICUnit block;
-        block.setOpcode(currentToken().value);
+        block.setOpcode(instruction_set::canonicalMnemonic(currentToken().value));
         block.setLineNumber(currentToken().line_number);
         block.setInstructionIndex(instruction_index_);
         std::string reg;
@@ -463,7 +463,7 @@ bool Parser::parse_O_FPR_C_I_LP_GPR_RP()
                 errors_.all_errors.emplace_back(errors::ImmediateOutOfRangeError(
                     "Immediate value out of range", "Expected: -2048 <= imm <= 2047", filename_,
                     peekToken(3).line_number, peekToken(3).column_number,
-                    GetLineFromFile(filename_, peekToken(3).line_number)));
+                    sourceLine(peekToken(3).line_number)));
                 skipCurrentLine();
                 return true;
             }
@@ -485,7 +485,7 @@ bool Parser::parse_O_FPR_C_I_LP_GPR_RP()
                 errors_.all_errors.emplace_back(errors::ImmediateOutOfRangeError(
                     "Immediate value out of range", "Expected: -2048 <= imm <= 2047", filename_,
                     peekToken(3).line_number, peekToken(3).column_number,
-                    GetLineFromFile(filename_, peekToken(3).line_number)));
+                    sourceLine(peekToken(3).line_number)));
                 skipCurrentLine();
                 return true;
             }
