@@ -447,7 +447,7 @@ static const std::unordered_set<std::string> JTypeInstructions = {"jal"};
 static const std::unordered_set<std::string> PseudoInstructions = {
     "la",   "nop",  "li",   "mv",   "not",  "neg",  "negw", "sext.w", "seqz",    "snez",
     "sltz", "sgtz", "beqz", "bnez", "blez", "bgez", "bltz", "bgtz",   "bgt",     "ble",
-    "bgtu", "bleu", "j",    "jr",   "ret",  "call", "tail", "fence",  "fence_i",
+    "bgtu", "bleu", "j",    "jr",   "ret",  "call", "tail",
     "csrr", "csrw", "csrs", "csrc", "csrwi", "csrsi", "csrci", "rdcycle", "rdinstret",
 };
 
