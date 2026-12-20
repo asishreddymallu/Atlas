@@ -360,6 +360,8 @@ int ProcessorManager::resolveCurrentSourceLine() const
 
 void ProcessorManager::run()
 {
+    // On every run, so a processor switched in since keeps the setting.
+    m_currentProcessor->SetReturnOnPause(m_runReturnsOnPause);
     try
     {
         m_currentProcessor->Run();
@@ -428,11 +430,21 @@ std::optional<int> ProcessorManager::ebreakLine() const
     const std::optional<uint64_t> pc = ebreakPc();
     if (!pc)
         return std::nullopt;
+    return lineOfPc(*pc);
+}
+
+std::optional<int> ProcessorManager::lineOfPc(uint64_t pc) const
+{
     const auto &mapping = m_currentProgram.instruction_number_line_number_mapping;
-    const auto  it      = mapping.find(static_cast<unsigned int>(*pc / 4));
+    const auto  it      = mapping.find(static_cast<unsigned int>(pc / 4));
     if (it == mapping.end())
         return std::nullopt;
     return static_cast<int>(it->second);
+}
+
+void ProcessorManager::setRunReturnsOnPause(bool on)
+{
+    m_runReturnsOnPause = on;
 }
 
 bool ProcessorManager::stop()

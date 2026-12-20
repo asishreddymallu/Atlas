@@ -644,6 +644,13 @@ bool ProcessorBase::ManualStepAllowed()
 bool ProcessorBase::WaitWhilePaused()
 {
     std::unique_lock<std::mutex> locker(pause_mutex_);
+    // Nobody can resume this caller's run: the run returns, unpaused, and
+    // the next one goes on from this PC (known_issues 167).
+    if (pause_requested_ && !stop_requested_ && return_on_pause_)
+    {
+        pause_requested_ = false;
+        return true;
+    }
     // A while: the wait can wake spuriously.
     while (pause_requested_ && !stop_requested_)
     {

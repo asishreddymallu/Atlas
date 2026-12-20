@@ -131,19 +131,33 @@ while running, wrapped in a marker so it's easy to spot in mixed output:
 will hang forever — the CLI doesn't yet feed terminal stdin into the VM's
 input queue. Avoid programs that read from stdin until this is implemented.
 
-## ebreak
+## ebreak and breakpoints
 
 In the window, `ebreak` pauses a Run like a breakpoint, after it retires
-(the status bar says `Paused at ebreak (line N)`). The CLI runs the program
-on its own thread with no one to press Resume, so in batch mode and in the
-REPL an `ebreak` prints
+(the status bar says `Paused at ebreak (line N)`).
+
+In the REPL, a pause ends `run` and gives the prompt back:
+
+```
+atlas> run
+Paused at ebreak (line 2); 'run' goes on
+atlas> run
+```
+
+A breakpoint set with `add_breakpoint` does the same (`Paused at breakpoint
+(line N)`). Between the two `run`s you can look around (`regs`, `info`,
+`print_mem`) or `step`. The next `run` goes on from where the pause left the
+program. `CliSmoke.TheReplPausesOnAnEbreakAndRunGoesOn` and
+`CliSmoke.TheReplPausesOnABreakpointAndRunGoesOn` check this on all five
+processors.
+
+Batch mode has no prompt to come back to, so an `ebreak` there prints
 
 ```
 ebreak at line N (PC=0x...), continuing
 ```
 
-and the run goes on. `CliSmoke.ABatchRunGoesOnPastAnEbreakAndSaysSo` and
-`CliSmoke.TheReplGoesOnPastAnEbreakAndSaysSo` check this.
+and the run goes on (`CliSmoke.ABatchRunGoesOnPastAnEbreakAndSaysSo`).
 
 ## Output files
 

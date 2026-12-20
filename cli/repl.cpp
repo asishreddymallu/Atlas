@@ -87,7 +87,7 @@ void PrintHelp(std::ostream &os)
        << "  load <file> [--vm <name>]     assemble and load a program\n"
        << "                                 vm: rvss (default) | rv5-nh-nf | rv5-h-nf | "
           "rv5-nh-f | rv5-h-f\n"
-       << "  run                           run to completion\n"
+       << "  run                           run to the end, a breakpoint or an ebreak\n"
        << "  run_debug | rd                run until the next breakpoint\n"
        << "  step [n] | s [n]              execute n instructions (default 1)\n"
        << "  stop                          request the running program to stop\n"
@@ -136,7 +136,9 @@ void ContinuePastEbreaks(ProcessorManager &manager)
 
 int RunRepl(ProcessorManager &manager, command_handler::ReplState &state)
 {
-    ContinuePastEbreaks(manager);
+    // `run` runs on this thread, so nothing could resume a paused run: a
+    // breakpoint or an ebreak ends it, and the next `run` goes on (167).
+    manager.setRunReturnsOnPause(true);
     QObject::connect(&manager, &ProcessorManager::runErrorSignal, &manager,
                       [](const QString &message, int sourceLine)
                       {
@@ -150,10 +152,14 @@ int RunRepl(ProcessorManager &manager, command_handler::ReplState &state)
     QObject::connect(&manager, &ProcessorManager::processorPausedAtBreakpointSignal, &manager,
                       [&manager]()
                       {
-                          if (manager.ebreakPc())
-                              return; // ContinuePastEbreaks has said it
-                          std::cout << "paused at breakpoint, PC=0x" << std::hex
-                                    << manager.getProgramCounter() << std::dec << std::endl;
+                          const std::optional<uint64_t> ebreak = manager.ebreakPc();
+                          const uint64_t pc = ebreak ? *ebreak : manager.getProgramCounter();
+                          std::cout << "Paused at " << (ebreak ? "ebreak" : "breakpoint");
+                          if (const std::optional<int> line = manager.lineOfPc(pc))
+                              std::cout << " (line " << *line << ")";
+                          else
+                              std::cout << " (PC=0x" << std::hex << pc << std::dec << ")";
+                          std::cout << "; 'run' goes on" << std::endl;
                       });
 
     std::cout << "Atlas CLI REPL. Type 'help' for commands, 'exit' to quit.\n";

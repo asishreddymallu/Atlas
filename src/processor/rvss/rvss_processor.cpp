@@ -144,7 +144,7 @@ void RVSSProcessor::Run()
             pause_requested_ = true;
             emit processorPausedAtBreakpointSignal();
         }
-        if (WaitWhilePaused()) // a stop ended the pause
+        if (WaitWhilePaused()) // a stop, or a pause that returns (167)
             break;
         StepAndNotify();
         // An ebreak retired in that step: pause like a breakpoint (Phase 1b).

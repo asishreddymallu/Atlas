@@ -6052,8 +6052,9 @@ model (the syscall path serves only imm == 0, and the pipelines do not
 flush for it). Pausing the run like a breakpoint is Phase 1b.
 Done in Phase 1b (`0199a38`): a Run pauses after an `ebreak` retires, as
 at a breakpoint, and the status bar says `Paused at ebreak (line N)`; the
-pipelines serve it at writeback and flush like `ecall`. `atlas-cli` prints
-the stop and goes on (`docs/CLI.md`). Tests: `test/ebreak_test.cpp`.
+pipelines serve it at writeback and flush like `ecall`. In `atlas-cli` the
+REPL returns to its prompt on it and batch mode prints it and goes on
+(**167**, `docs/CLI.md`). Tests: `test/ebreak_test.cpp`.
 `hazard_tables_test.cpp` now uses the assembled word. Test:
 `test/ebreak_test.cpp` (13).
 
@@ -6839,9 +6840,21 @@ or say in a comment that they loop on purpose.
 
 ---
 
-## 167. In the `atlas-cli` REPL, `run` never returns after a breakpoint
+## 167. FIXED: In the `atlas-cli` REPL, `run` never returns after a breakpoint
 
-**Open, found in Phase 1b.** The REPL's `run` calls
+**Fixed in Phase 1b** (`fix(cli): the REPL returns to its prompt on a pause`). The REPL turns on
+`ProcessorManager::setRunReturnsOnPause`: a pause (a breakpoint or an
+`ebreak`) ends `Run()` instead of waiting for a resume, the REPL prints
+`Paused at breakpoint (line N)` or `Paused at ebreak (line N)` and gives
+the prompt back, and the next `run` goes on from there. The REPL no
+longer goes on past an `ebreak`; batch mode still does, having no prompt.
+The window is unchanged (the setting is off there). Tests, all five
+processors: `CliSmoke.TheReplPausesOnABreakpointAndRunGoesOn` (hung
+before the fix) and `CliSmoke.TheReplPausesOnAnEbreakAndRunGoesOn`
+(failed before: the REPL went on past it). The text below is the
+original finding.
+
+**Was open, found in Phase 1b.** The REPL's `run` calls
 `ProcessorManager::run()` on the REPL's own thread. At a breakpoint the
 run pauses and waits to be resumed, but nothing can resume it: the REPL
 is blocked inside `run`. Measured on `fix/runtime`, rvss: `load`,

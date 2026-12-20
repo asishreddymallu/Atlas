@@ -86,6 +86,8 @@ public:
     std::optional<int> ebreakLine() const;
     /// The PC of that ebreak (ProcessorBase::EbreakRetiredPc()).
     std::optional<uint64_t> ebreakPc() const;
+    /// The source line of the instruction at a PC, if known.
+    std::optional<int> lineOfPc(uint64_t pc) const;
     /// The next manual step would block waiting for ecall read input.
     bool nextStepWaitsForInput();
 
@@ -103,6 +105,9 @@ public:
     void pushInput(const std::string &input);
 
     void setStepDelay(unsigned int delay);
+    /// run() returns on a pause instead of waiting for resume(); the next
+    /// run() goes on. For a caller on its own thread: the CLI REPL (167).
+    void setRunReturnsOnPause(bool on);
 
     void setBreakpoints(const std::vector<uint64_t> &breakpoints);
 
@@ -167,6 +172,7 @@ private:
     int resolveCurrentSourceLine() const;
 
     AssembledProgram m_currentProgram{};
+    bool             m_runReturnsOnPause{false}; // applied on every run()
     std::unique_ptr<ProcessorBase> m_currentProcessor{};
     ProcessorType m_currentProcessorType;
     Profiler m_profiler{};

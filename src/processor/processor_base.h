@@ -108,6 +108,8 @@ class ProcessorBase : public QObject
     std::atomic<bool> start_paused_ {false};
     // The run loop is waiting in its pause (WaitWhilePaused).
     std::atomic<bool> worker_parked_ {false};
+    // A pause ends the run instead (SetReturnOnPause).
+    std::atomic<bool> return_on_pause_ {false};
 
     // std, not Qt: QWaitCondition lets go of its mutex inside Qt, which a
     // race-detector build cannot see (docs/TESTING.md, ATLAS_TSAN).
@@ -354,10 +356,18 @@ class ProcessorBase : public QObject
      */
     bool ManualStepAllowed();
     /**@brief The run loop's pause: waits while paused, with worker_parked_
-     * set so a manual step is allowed meanwhile. @return true if a stop
-     * ended the wait (the loop then breaks).
+     * set so a manual step is allowed meanwhile. With SetReturnOnPause(true)
+     * it does not wait: it clears the pause and the run returns.
+     * @return true if the loop must end: a stop ended the wait, or the run
+     * returns on a pause.
      */
     bool WaitWhilePaused();
+    /**@brief A pause (a breakpoint, an ebreak) ends Run() instead of waiting
+     * for a resume, and the next Run() goes on from there. For a caller that
+     * runs on its own thread and so could never resume it: the CLI REPL
+     * (known_issues 167). Off by default; the window resumes from the UI.
+     */
+    void SetReturnOnPause(bool on) { return_on_pause_ = on; }
     /// True on the thread that is inside this processor's Run()/DebugRun().
     bool OnRunThread() const;
 
