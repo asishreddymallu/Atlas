@@ -6174,7 +6174,8 @@ In Phase 1a: `fmv.s.x` / `fmv.x.s` in `58eeac7` (see **54**); `fence`,
 (`fence` = `0x0FF0000F`, pred = succ = iorw; `fence.i` = `0x0000100F`).
 The models already decode opcode 0001111 as a no-op. `fence` with
 explicit operands (`fence rw, rw`) is not supported yet and says so.
-`kListedButRejected` is gone. Tests: `test/fence_test.cpp` (11),
+`kListedButRejected` is gone. A no-op is not enough for `fence.i`: see
+**162**. Tests: `test/fence_test.cpp` (11),
 `test/fmv_alias_test.cpp` (5). The unused `fence` / `fence_i` rows in
 `PseudoInstructions` are removed in the Phase 1a docs commit.
 
@@ -6632,3 +6633,55 @@ test checks `exit_cycle_.has_value()` instead, which is right on all five.
 
 Fix idea: leave the status alone in those two branches when the step was
 served as an exit (`exit_cycle_` set during the step).
+
+---
+
+## 162. `fence.i` does not make stores to code visible
+
+**Open, for Phase 1b (`fix/runtime`).** Since Phase 1a `fence.i` (and its
+spelling `fence_i`) assembles to `0x0000100F` and retires as a no-op on
+every model. Zifencei requires that after `fence.i` the hart fetches the
+instructions that earlier stores wrote. Atlas does not, for two reasons:
+
+- Fetch reads through `MemoryController::instruction_cache_` (backed by
+  L2), while stores go to the write-back `l1_cache_`
+  (`memory_controller.cpp:5-10`, `:95-98`). Nothing writes the data cache
+  back or invalidates the instruction cache, so a line already in the
+  I-cache keeps the old word.
+- The pipelines have younger instructions already fetched in IF and ID, and
+  `fence.i` does not flush them.
+
+Found by `/code-review` on `main..fix/assembler`.
+
+**Measured** in Phase 1a. Each program stores the word for
+`addi x10, x0, 2` over a later `addi x10, x0, 1`, runs `fence.i`, then
+reaches the rewritten instruction. The spec answer is x10 = 2.
+
+| probe | rvss | h_f, h_nf, nh_f, nh_nf |
+|---|---|---|
+| 1. target not fetched before the store, straight-line fall-through | **2** (new word) | **1** (old word, prefetched in IF/ID) |
+| 2. target ran once, rewritten, `fence.i`, jump back to it | **1** (stale I-cache line) | **1** (stale I-cache line) |
+
+rvss passes probe 1 only because the target's cache line is first fetched
+after the store. Probe 2's jump refetches on every model, so its failure is
+the I-cache alone.
+
+Pinned as `FenceRuns.FenceI_CurrentLimitation_StoreBeforeTheTargetIsFetched`
+and `..._StoreAfterTheTargetWasFetched` in `test/fence_test.cpp`. Phase 1b
+flips both to 2 on every model.
+
+**The fix has three parts:**
+1. Pipelines: serve `fence.i` like a CSR instruction, flushing the younger
+   stages and refetching from pc + 4 (same cost in bubbles; see **123**,
+   **143**).
+2. Every model: write back the L1 data cache and invalidate the
+   instruction cache on `fence.i`.
+3. A cache invalidate that keeps the statistics and works with Undo.
+   `Cache::flush()` cannot be used as it is: it calls `reset()`, which
+   zeroes the hit, miss, write-back and eviction counts and clears the
+   access history (`cache.cpp:675-712`). This is the same cache-Undo code
+   as **83**.
+
+`instruction_docs.json` carries a caveat on `fence.i` and `fence_i` that
+cites this entry.
+

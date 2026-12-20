@@ -53,6 +53,7 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 | # | Open item |
 | --- | --- |
 | 83 | The cache's own undo history is never called, so Undo doubles the hit, miss and eviction counters. |
+| 162 | `fence.i` does not make stores to code visible: the I-cache is never invalidated, and the pipelines do not flush what they already fetched. |
 | 130 | A no-write-allocate store miss reaches the next level as four byte writes, so L2 counts four misses (asked, not decided). |
 | 131 | `CacheConfig::lineCount` holds the number of sets, and the UI's "2^n Lines" sets it. Only the label and field name are wrong. |
 | 132 | The pipelines count wrong-path instruction fetches in the instruction cache (what hardware does; recorded). |

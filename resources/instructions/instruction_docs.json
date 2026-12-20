@@ -1424,14 +1424,16 @@
       "category": "system",
       "format": "fence.i",
       "summary": "Synchronise the instruction stream with earlier stores",
-      "example": "fence.i"
+      "example": "fence.i",
+      "caveat": "Partly supported: assembles and retires as a no-op, so a store to code is not made visible to fetch (stale instruction cache; the pipelines keep instructions already fetched). See known_issues 162; Phase 1b implements it."
     },
     "fence_i": {
       "ext": "Zifencei",
       "category": "system",
       "format": "fence_i",
       "summary": "Older spelling of fence.i; assembles to the same instruction",
-      "example": "fence_i"
+      "example": "fence_i",
+      "caveat": "Partly supported: assembles and retires as a no-op, so a store to code is not made visible to fetch (stale instruction cache; the pipelines keep instructions already fetched). See known_issues 162; Phase 1b implements it."
     },
     "rdcycle": {
       "ext": "pseudo",
