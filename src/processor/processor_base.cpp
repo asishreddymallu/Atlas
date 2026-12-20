@@ -691,8 +691,9 @@ bool ProcessorBase::ServeSyscall(StepDelta &delta)
                 std::cout << "VM_STDIN_END" << std::endl;
 
                 input = input_queue_.front();
-                input_queue_.pop();
+                input_queue_.pop_front();
             }
+            delta.consumed_input = input;
 
             std::vector<uint8_t> old_bytes_vec(length, 0);
             std::vector<uint8_t> new_bytes_vec(length, 0);
@@ -831,6 +832,24 @@ void ProcessorBase::EmitProgramOutput(const std::string &text)
     // This is the window's copy (known_issues 140).
     if (!text.empty())
         emit programOutputSignal(QString::fromStdString(text));
+}
+
+void ProcessorBase::ReturnConsumedInput(const StepDelta &undone)
+{
+    if (!undone.consumed_input)
+        return;
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    input_queue_.push_front(*undone.consumed_input);
+}
+
+void ProcessorBase::RetakeConsumedInput(const StepDelta &redone)
+{
+    if (!redone.consumed_input)
+        return;
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    // The front is the line Undo gave back: lines pushed since go to the back.
+    if (!input_queue_.empty())
+        input_queue_.pop_front();
 }
 
 bool ProcessorBase::NextStepWaitsForInput()

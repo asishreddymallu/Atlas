@@ -1133,6 +1133,8 @@ void RV5StageVM_Base::Undo()
         }
     }
 
+    ReturnConsumedInput(last);
+
     program_counter_ = last.old_pc;
     cycle_s_ = last.old_cycle;
     instructions_retired_ = last.old_instructions_retired;
@@ -1206,6 +1208,8 @@ void RV5StageVM_Base::Redo()
             memory_controller_.writeByte(change.address + i, change.new_bytes_vec[i]);
         }
     }
+
+    RetakeConsumedInput(next);
 
     program_counter_ = next.new_pc;
     cycle_s_ = next.new_cycle;

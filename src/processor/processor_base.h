@@ -29,7 +29,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <queue>
+#include <deque>
 #include <stack>
 #include <string>
 #include <vector>
@@ -79,6 +79,9 @@ struct StepDelta
     unsigned int new_total_stall_cycles{};
     std::vector<RegisterChange> register_changes{};
     std::vector<MemoryChange> memory_changes{};
+    /// The input line an ecall read took from the input queue in this step.
+    /// Undo puts it back at the front, Redo takes it again (known_issues 112).
+    std::optional<std::string> consumed_input{};
     /// The trace record this step made (WP-02); Redo pushes it again.
     TraceCycle trace{};
 };
@@ -190,7 +193,9 @@ class ProcessorBase : public QObject
 
     std::mutex input_mutex_;
     std::condition_variable input_cv_;
-    std::queue<std::string> input_queue_;
+    // A deque, not a queue: Undo of a read puts the line it consumed back at
+    // the front (known_issues 112).
+    std::deque<std::string> input_queue_;
 
     std::vector<uint64_t> breakpoints_;
     std::optional<uint64_t> last_breakpoint_pc_{std::nullopt}; // Track last PC where we paused at breakpoint
@@ -465,9 +470,15 @@ class ProcessorBase : public QObject
     void PushInput(const std::string &input)
     {
         std::lock_guard<std::mutex> lock(input_mutex_);
-        input_queue_.push(input);
+        input_queue_.push_back(input);
         input_cv_.notify_one();
     }
+    /// Undo of a step that served a read: its line goes back to the front
+    /// of the input queue, so re-executing the read takes it again (112).
+    void ReturnConsumedInput(const StepDelta &undone);
+    /// Redo of that step: the line is taken from the front again, as the
+    /// read did.
+    void RetakeConsumedInput(const StepDelta &redone);
   signals:
     // vm state will have all the info like pc,cycles, control signals
     void processorClockedSignal(const ProcessorState &processorState);

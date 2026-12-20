@@ -1090,6 +1090,8 @@ void RVSSProcessor::Undo()
         }
     }
 
+    ReturnConsumedInput(last);
+
     program_counter_ = last.old_pc;
     instructions_retired_--;
     cycle_s_--;
@@ -1164,6 +1166,8 @@ void RVSSProcessor::Redo()
             memory_controller_.writeByte(change.address + i, change.new_bytes_vec[i]);
         }
     }
+
+    RetakeConsumedInput(next);
 
     program_counter_ = next.new_pc;
     instructions_retired_++;
