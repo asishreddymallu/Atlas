@@ -19,7 +19,10 @@
  * rd in the integer file, but the control unit sets no reg_write for SYSTEM.
  * serve_csr_at_writeback writes rd itself and flushes every younger
  * instruction, so no consumer can be in flight; the hazard unit not seeing
- * a producer is harmless. Whether to change that is known_issues 119.
+ * a producer is harmless. Decided in known_issues 119: kept by design.
+ * CsrCounterValues.ACsrResultReachesTheInstructionsRightAfterIt
+ * (csr_counters_test.cpp) shows the readers right after a CSR instruction
+ * get its value on every model.
  */
 #include "isa_case_support.h"
 
@@ -296,7 +299,7 @@ TEST_P(HazardTables, SourcesAndDestinationMatchTheSpec)
         const bool csr = (w & 0x7F) == 0b1110011 && ((w >> 12) & 0x7) != 0;
         if (csr)
             EXPECT_EQ(got, 0) << where << ": a CSR instruction is served at writeback behind a "
-                                          "flush; the hazard unit sees no producer (119)";
+                                          "flush; the hazard unit sees no producer, by design (119)";
         else
             EXPECT_EQ(got, want.wr) << where << ": rd, spec " << file(want.wr);
     }

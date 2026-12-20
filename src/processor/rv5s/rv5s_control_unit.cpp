@@ -99,6 +99,14 @@ void RV5SControlUnit::SetControlSignals(uint32_t instruction)
         reg_write_ = true;
         alu_op_ = 4; // ALUOp code '4' for FMA-type decode
         break;
+
+    // SYSTEM (0b1110011) sets nothing, by design (known_issues 119). A CSR
+    // instruction writes rd, but not through this signal: the pipelines
+    // serve it at writeback (serve_csr_at_writeback), write rd there and
+    // flush and refetch everything younger, so no reader of rd is in flight
+    // when it is written. Setting reg_write here would make the hazard unit
+    // stall, and the forwarding units forward the EX result, for readers
+    // the flush discards anyway. ecall and ebreak write no register.
     }
 }
 
