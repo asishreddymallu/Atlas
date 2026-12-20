@@ -175,7 +175,7 @@ void RVSSProcessor::Run()
     {
         emit processorClockedSignal(processor_state_);
     }
-    if (program_counter_ >= program_size_)
+    if (program_counter_ >= program_size_ && !ExitedTheProgram())
     {
         output_status_ = "VM_PROGRAM_END";
     }
@@ -951,16 +951,8 @@ void RVSSProcessor::DebugRun()
                 redo_stack_.pop();
             }
             current_delta_ = RVSingleStageStepDelta();
-            if (program_counter_ < program_size_)
-            {
-                std::cout << "VM_STEP_COMPLETED" << std::endl;
-                output_status_ = "VM_STEP_COMPLETED";
-            }
-            else if (program_counter_ >= program_size_)
-            {
-                std::cout << "VM_LAST_INSTRUCTION_STEPPED" << std::endl;
-                output_status_ = "VM_LAST_INSTRUCTION_STEPPED";
-            }
+            SetStatusUnlessExited(program_counter_ < program_size_ ? "VM_STEP_COMPLETED"
+                                                                   : "VM_LAST_INSTRUCTION_STEPPED");
             DumpRegisters(globals::registers_dump_file_path, registers_);
             DumpState(globals::vm_state_dump_file_path);
             // update circuit UI after the debug step
@@ -979,8 +971,7 @@ void RVSSProcessor::DebugRun()
     }
     if (program_counter_ >= program_size_)
     {
-        std::cout << "VM_PROGRAM_END" << std::endl;
-        output_status_ = "VM_PROGRAM_END";
+        SetStatusUnlessExited("VM_PROGRAM_END");
     }
     DumpRegisters(globals::registers_dump_file_path, registers_);
     DumpState(globals::vm_state_dump_file_path);
@@ -1014,21 +1005,12 @@ void RVSSProcessor::Step()
 
         current_delta_ = RVSingleStageStepDelta();
 
-        if (program_counter_ < program_size_)
-        {
-            std::cout << "VM_STEP_COMPLETED" << std::endl;
-            output_status_ = "VM_STEP_COMPLETED";
-        }
-        else if (program_counter_ >= program_size_)
-        {
-            std::cout << "VM_LAST_INSTRUCTION_STEPPED" << std::endl;
-            output_status_ = "VM_LAST_INSTRUCTION_STEPPED";
-        }
+        SetStatusUnlessExited(program_counter_ < program_size_ ? "VM_STEP_COMPLETED"
+                                                               : "VM_LAST_INSTRUCTION_STEPPED");
     }
     else if (program_counter_ >= program_size_)
     {
-        std::cout << "VM_PROGRAM_END" << std::endl;
-        output_status_ = "VM_PROGRAM_END";
+        SetStatusUnlessExited("VM_PROGRAM_END");
     }
     DumpRegisters(globals::registers_dump_file_path, registers_);
     DumpState(globals::vm_state_dump_file_path);
@@ -1198,6 +1180,21 @@ void RVSSProcessor::Redo()
     setProcessorState();
     emitCircuitState();
     emit processorClockedSignal(processor_state_);
+}
+
+bool RVSSProcessor::ExitedTheProgram() const
+{
+    // exit_cycle_ is the cycle count once the exit's step completes; Undo
+    // before it brings cycle_s_ back below it (the same test as ProgramEnded).
+    return exit_cycle_ && cycle_s_ >= *exit_cycle_;
+}
+
+void RVSSProcessor::SetStatusUnlessExited(const char *status)
+{
+    if (ExitedTheProgram())
+        return;
+    std::cout << status << std::endl;
+    output_status_ = status;
 }
 
 void RVSSProcessor::Reset()

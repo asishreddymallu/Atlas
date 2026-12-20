@@ -468,6 +468,76 @@ TEST_P(EcallSyscall, ExitLetsTheInstructionJustBeforeItWriteBack)
         });
 }
 
+// ───────── the status says the program exited (known_issues 161) ─────────
+//
+// rvss used to finish the exit step by setting the status from the PC alone
+// (VM_STEP_COMPLETED, VM_LAST_INSTRUCTION_STEPPED, or VM_PROGRAM_END at the
+// end of the text), replacing the VM_EXIT the exit service had set. The four
+// pipelines kept it.
+
+TEST_P(EcallSyscall, ExitLeavesTheStatusAtVmExitAfterARun)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const std::vector<std::string> lines = {"li a0, 0", "li a7, 10", "ecall", "li s3, 9"};
+    const Result r = runProgram(GetParam(), dir, program(lines, true));
+    ASSERT_TRUE(r.finished) << "the run did not finish";
+    EXPECT_EQ(r.processor->output_status_, "VM_EXIT");
+}
+
+TEST_P(EcallSyscall, ExitAsTheLastInstructionLeavesTheStatusAtVmExit)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const std::vector<std::string> lines = {"li a0, 0", "li a7, 10", "ecall"};
+    const Result r = runProgram(GetParam(), dir, program(lines, false));
+    ASSERT_TRUE(r.finished) << "the run did not finish";
+    EXPECT_EQ(r.processor->output_status_, "VM_EXIT");
+}
+
+TEST_P(EcallSyscall, SteppingOntoAnExitLeavesTheStatusAtVmExit)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const std::vector<std::string> lines = {"li a0, 0", "li a7, 10", "ecall", "li s3, 9"};
+    std::unique_ptr<ProcessorBase> processor = load(GetParam(), dir, program(lines, true));
+    ProcessorBase *p = processor.get();
+    testing::internal::CaptureStdout();
+    int steps = 0;
+    {
+        RunningProgram running;
+        while (steps < 500 && p->StepAndNotify())
+            ++steps;
+    }
+    (void)testing::internal::GetCapturedStdout();
+    ASSERT_LT(steps, 500) << "StepAndNotify never reported the end";
+    EXPECT_EQ(p->output_status_, "VM_EXIT");
+}
+
+TEST_P(EcallSyscall, DebugRunOntoAnExitLeavesTheStatusAtVmExit)
+{
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const std::vector<std::string> lines = {"li a0, 0", "li a7, 10", "ecall"};
+    std::unique_ptr<ProcessorBase> processor = load(GetParam(), dir, program(lines, false));
+    ProcessorBase *p = processor.get();
+    testing::internal::CaptureStdout();
+    const bool finished = finishesWithin(kWatchdogMs,
+                                         [p]()
+                                         {
+                                             RunningProgram running;
+                                             p->DebugRun();
+                                         });
+    (void)testing::internal::GetCapturedStdout();
+    if (!finished)
+    {
+        (void)processor.release();
+        ADD_FAILURE() << "DebugRun onto the exit hung";
+        return;
+    }
+    EXPECT_EQ(p->output_status_, "VM_EXIT");
+}
+
 // ───────── exit reached by stepping, not running ─────────
 
 TEST_P(EcallSyscall, SteppingOntoAnExitEndsTheProgramWithoutHanging)

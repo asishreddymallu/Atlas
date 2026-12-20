@@ -95,6 +95,14 @@ class RVSSProcessor : public ProcessorBase
     {
         std::cout << "rvssvm" << std::endl;
     }
+
+  private:
+    /// True once an exit ecall has ended the program (and Undo has not gone
+    /// back before it). The status the exit service set, VM_EXIT, is then
+    /// left as it is (known_issues 161).
+    bool ExitedTheProgram() const;
+    /// Sets output_status_ (and prints it) unless the program exited.
+    void SetStatusUnlessExited(const char *status);
 };
 }//namespace Atlas
 #endif // RVSS_VM_H
