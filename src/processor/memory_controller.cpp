@@ -134,6 +134,12 @@ void MemoryController::getMemoryPoint(std::string address)
     return memory_.getMemoryPoint(address);
 }
 
+void MemoryController::fenceI()
+{
+    l1_cache_.writeBackDirtyLines();
+    instruction_cache_.invalidateAll();
+}
+
 void MemoryController::beginStep()
 {
     l1_cache_.beginStep();

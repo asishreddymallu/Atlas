@@ -721,6 +721,13 @@ void RV5StageVM_Base::pipeline_writeback()
         return;
     }
 
+    // fence.i: served here too, like a CSR instruction (known_issues 162).
+    if (instruction_set::isFenceI(mem_wb_reg_.instruction))
+    {
+        serve_fence_i_at_writeback();
+        return;
+    }
+
     // An F/D op's exception flags are written when it retires, not in EX:
     // a younger op flushed behind a CSR instruction or an ecall must leave
     // no flags, and the write goes into the step delta for Undo (104, 115).
@@ -830,12 +837,28 @@ void RV5StageVM_Base::serve_syscall_at_writeback()
     //
     // The cost is the flush: three bubbles per ecall.
     ServeSyscall(current_delta_);
+    flush_younger_and_refetch();
+}
 
+void RV5StageVM_Base::flush_younger_and_refetch()
+{
     if_id_reg_.reset();
     id_ex_reg_.reset();
     ex_mem_reg_.reset();
     stall_cycles_ = 0; // a stall counting down was for a flushed instruction
     redirect_pc(mem_wb_reg_.pc + 4);
+}
+
+void RV5StageVM_Base::serve_fence_i_at_writeback()
+{
+    // Zifencei: after fence.i the hart fetches what earlier stores wrote.
+    // Everything older has retired, so every earlier store has written L1
+    // (WB runs first in Step(), MEM after it). Write L1 back to L2 and
+    // invalidate the instruction cache, then flush the instructions already
+    // fetched after the fence.i and refetch them from pc + 4 - the same
+    // placement and cost as a CSR instruction (known_issues 162).
+    memory_controller_.fenceI();
+    flush_younger_and_refetch();
 }
 
 void RV5StageVM_Base::serve_csr_at_writeback()
@@ -889,11 +912,7 @@ void RV5StageVM_Base::serve_csr_at_writeback()
             current_delta_.register_changes.push_back({rd, 0, old_gpr, old_value});
     }
 
-    if_id_reg_.reset();
-    id_ex_reg_.reset();
-    ex_mem_reg_.reset();
-    stall_cycles_ = 0;
-    redirect_pc(mem_wb_reg_.pc + 4);
+    flush_younger_and_refetch();
 }
 
 void RV5StageVM_Base::pipeline_writeback_float()
@@ -1371,6 +1390,8 @@ bool writes(const Producer &p, const Source &s)
 
 RedirectKind wbRedirect(const MEM_WB_Register &wb)
 {
+    if (wb.pc != INVALID_PC && instruction_set::isFenceI(wb.instruction))
+        return RedirectKind::FenceI;
     if (wb.pc == INVALID_PC || (wb.instruction & 0b1111111) != 0b1110011)
         return RedirectKind::None;
     if (((wb.instruction >> 12) & 0b111) != 0)
@@ -1429,7 +1450,8 @@ void RV5StageVM_Base::trace_begin()
         t.redirect.byId = t.occ[resolver].id;
         t.redirect.byPc = t.occ[resolver].pc;
     }
-    const bool wbFlush     = t.redirect.kind == RedirectKind::Csr || t.redirect.kind == RedirectKind::Ecall;
+    const bool wbFlush     = t.redirect.kind == RedirectKind::Csr || t.redirect.kind == RedirectKind::Ecall ||
+                         t.redirect.kind == RedirectKind::FenceI;
     const bool branchFlush = t.redirect.kind == RedirectKind::Branch;
 
     // RAW dependences of the instruction in ID on producers in EX and MEM,
@@ -1605,7 +1627,8 @@ void RV5StageVM_Base::trace_finalize()
     case RedirectKind::Jump: emptied = 2; break;
     case RedirectKind::Branch: emptied = 3; break;
     case RedirectKind::Csr:
-    case RedirectKind::Ecall: emptied = 4; break;
+    case RedirectKind::Ecall:
+    case RedirectKind::FenceI: emptied = 4; break;
     case RedirectKind::None: emptied = 0; break;
     }
     for (size_t s = 0; s < emptied; ++s)

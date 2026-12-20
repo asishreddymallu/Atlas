@@ -209,6 +209,17 @@ void RVSSProcessor::Execute()
         return;
     }
 
+    // MISC-MEM: fence orders nothing on one hart (a no-op); fence.i makes
+    // earlier stores to code visible to the next fetch (known_issues 162).
+    if (opcode == 0b0001111)
+    {
+        if (instruction_set::isFenceI(current_instruction_))
+        {
+            memory_controller_.fenceI();
+        }
+        return;
+    }
+
     if (instruction_set::isFInstruction(current_instruction_))
     { // RV64 F
         ExecuteFloat();

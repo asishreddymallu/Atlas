@@ -519,6 +519,10 @@ bool isDInstruction(const uint32_t &instruction);
 /// (known_issues 120).
 bool isEcall(uint32_t instruction);
 
+/// fence.i: MISC-MEM, funct3 1 (Zifencei). Makes earlier stores to code
+/// visible to fetch (known_issues 162).
+bool isFenceI(uint32_t instruction);
+
 /// The instruction an accepted alternative spelling assembles as, e.g.
 /// fmv.x.s -> fmv.x.w (known_issues 54), fence_i -> fence.i (55); any other
 /// mnemonic unchanged.

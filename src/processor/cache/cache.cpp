@@ -697,6 +697,39 @@ void Cache::reset()
     updateStats();
 }
 
+void Cache::writeBackDirtyLines()
+{
+    for (size_t setIndex = 0; setIndex < m_setCount; ++setIndex)
+    {
+        for (size_t wayIndex = 0; wayIndex < m_wayCount; ++wayIndex)
+        {
+            const CacheLine &line = m_sets[setIndex][wayIndex];
+            if (line.valid && line.dirty)
+            {
+                writeBack(setIndex, wayIndex);
+            }
+        }
+    }
+    emit cacheLineUpdatedSignal(0);
+    updateStats();
+}
+
+void Cache::invalidateAll()
+{
+    for (size_t setIndex = 0; setIndex < m_setCount; ++setIndex)
+    {
+        for (size_t wayIndex = 0; wayIndex < m_wayCount; ++wayIndex)
+        {
+            if (m_sets[setIndex][wayIndex].valid)
+            {
+                lineForWrite(setIndex, wayIndex).valid = false;
+            }
+        }
+    }
+    emit cacheLineUpdatedSignal(0);
+    updateStats();
+}
+
 void Cache::flush()
 {
     for (size_t setIndex = 0; setIndex < m_setCount; ++setIndex)

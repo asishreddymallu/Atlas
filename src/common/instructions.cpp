@@ -1427,6 +1427,11 @@ bool isEcall(uint32_t instruction)
            (instruction >> 20) == 0;
 }
 
+bool isFenceI(uint32_t instruction)
+{
+    return (instruction & 0b1111111) == 0b0001111 && ((instruction >> 12) & 0b111) == 0b001;
+}
+
 std::string disassemble(uint32_t instruction)
 {
     if (instruction == 0 || instruction == 0x13)

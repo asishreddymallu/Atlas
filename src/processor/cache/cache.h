@@ -156,6 +156,15 @@ public:
     void reset();
     void flush(); // write back all dirty lines to memory and and invalidate all lines in cache
 
+    // For fence.i (known_issues 162). Unlike flush() these keep the counters and the
+    // replacement history, and go through lineForWrite, so a recorded step can undo them.
+    // writeBackDirtyLines: every dirty line to the next level; lines stay valid, now clean.
+    // Each counts as a write-back, none as an access.
+    void writeBackDirtyLines();
+    // invalidateAll: every line invalid. Not an eviction, and no data is written back:
+    // for a cache that is never written (the instruction cache).
+    void invalidateAll();
+
     // What one processor step changed, for its Undo/Redo (known_issues 83). Between
     // beginStep() and commitStep() the first change to each line is saved; commitStep()
     // returns the step's change - those lines and the counters before and after - and the

@@ -276,7 +276,8 @@ bool traceFromJson(const QJsonObject &root, std::vector<TraceCycle> &records, Tr
         {
             const QJsonObject rd = c["redirect"].toObject();
             const QString     k  = rd["kind"].toString();
-            for (auto kind : {RedirectKind::Branch, RedirectKind::Jump, RedirectKind::Csr, RedirectKind::Ecall})
+            for (auto kind : {RedirectKind::Branch, RedirectKind::Jump, RedirectKind::Csr, RedirectKind::Ecall,
+                              RedirectKind::FenceI})
                 if (k == QLatin1String(redirectKindName(kind)))
                     r.redirect.kind = kind;
             const TraceOccupant by = occupantFrom(rd["by"]);

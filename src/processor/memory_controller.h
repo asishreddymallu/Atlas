@@ -83,6 +83,13 @@ class MemoryController : public QObject
     // reconfigured since the step: its recorded lines belong to another
     // geometry, and the caller falls back to writing the bytes through the
     // cache, which keeps the architectural state right.
+    // fence.i (known_issues 162): fetch reads through the instruction cache,
+    // which is backed by L2, while stores go to L1. Write L1's dirty lines
+    // back to L2 and invalidate the instruction cache, so the next fetch
+    // sees every earlier store. Counters are kept; inside a recorded step
+    // Undo reverses it.
+    void fenceI();
+
     void beginStep();
     [[nodiscard]] MemorySystemChange commitStep();
     bool revertStep(const MemorySystemChange &change);
