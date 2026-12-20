@@ -14,10 +14,25 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Atlas
 {
+/// The bytes of main memory one processor step changed, for its Undo/Redo
+/// (known_issues 83): the Memory tab shows main memory itself, so it is
+/// rewound exactly too, not just the value the program reads.
+struct MainMemoryChange
+{
+    struct Byte
+    {
+        uint64_t address;
+        uint8_t oldValue;
+        uint8_t newValue;
+    };
+    std::vector<Byte> bytes;
+};
+
 /**
  * @brief Represents a memory management system with dynamic memory block allocation.
  */
@@ -72,6 +87,12 @@ private:
      * @param value The value to write to the specified memory address.
      */
     template <typename T> void writeGeneric(uint64_t address, T value);
+
+    /// Saves the byte's value before its first change in the step being recorded.
+    void recordBeforeWrite(uint64_t address);
+    bool recording_ = false;
+    MainMemoryChange pending_;
+    std::unordered_set<uint64_t> pendingAddresses_;
     
     /**
      * @brief Function to read cache Line 
@@ -103,7 +124,17 @@ private:
     void reset()
     {
         blocks_.clear();
+        abandonStep();
     }
+
+    /// Records the first change to each byte between beginStep() and
+    /// commitStep(); commitStep() returns them. revertStep/reapplyStep write
+    /// the old or new values back directly.
+    void beginStep();
+    [[nodiscard]] MainMemoryChange commitStep();
+    void revertStep(const MainMemoryChange &change);
+    void reapplyStep(const MainMemoryChange &change);
+    void abandonStep();
 
     /**
      * @brief Reads a single byte from the given memory address.

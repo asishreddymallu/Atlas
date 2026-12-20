@@ -278,3 +278,52 @@ TYPED_TEST(CsrCounterValues, UndoRestoresANumericCsrWrite)
     EXPECT_EQ(vm->registers_.ReadCsr(0x003), 0u);
     EXPECT_EQ(vm->registers_.ReadGpr(6), 0u);
 }
+
+// ── A CSR result reaches the instructions after it (known_issues 119) ──────
+//
+// The control unit sets no reg_write for SYSTEM, so the hazard unit does not
+// see csrr/csrrw/csrrs/csrrc (or their i forms) as producers of rd. That is
+// by design: the pipelines serve a CSR instruction at writeback, write rd
+// there, and flush and refetch everything younger from pc + 4. Every reader
+// of rd is therefore fetched after rd is written, at any distance, with or
+// without forwarding. These programs are not padded on purpose: each reader
+// sits right after the CSR instruction, where a missed hazard would show.
+
+constexpr const char *kCsrDependents = "addi x1, x0, 1\n"
+                                       "addi x2, x0, 2\n"
+                                       "addi x3, x0, 3\n"
+                                       "csrr x5, instret\n"  // 3
+                                       "addi x6, x5, 1\n"    // rs1, distance 1: 4
+                                       "add x7, x0, x5\n"    // rs2, distance 2: 3
+                                       "li x9, 21\n"
+                                       "csrrw x10, fflags, x9\n" // x10 = old fflags = 0
+                                       "csrrs x11, fflags, x0\n" // 21
+                                       "add x12, x11, x11\n"     // both operands: 42
+                                       "li x13, 0x10000000\n"
+                                       "csrr x14, instret\n" // 11
+                                       "sd x14, 0(x13)\n"    // store data
+                                       // x16 first: the CSR result must be the
+                                       // beq's only operand written just before it
+                                       // (nh-nf has no hazard unit for an addi).
+                                       "addi x16, x0, 14\n"
+                                       "csrr x15, instret\n" // 14
+                                       "beq x15, x16, taken\n" // branch operand
+                                       "addi x17, x0, 99\n"
+                                       "taken:\n"
+                                       "addi x18, x0, 1\n";
+
+TYPED_TEST(CsrCounterValues, ACsrResultReachesTheInstructionsRightAfterIt)
+{
+    auto vm = runSource<TypeParam>(kCsrDependents);
+    EXPECT_EQ(vm->registers_.ReadGpr(5), 3u);
+    EXPECT_EQ(vm->registers_.ReadGpr(6), 4u) << "addi right after csrr";
+    EXPECT_EQ(vm->registers_.ReadGpr(7), 3u) << "rs2 two after csrr";
+    EXPECT_EQ(vm->registers_.ReadGpr(10), 0u);
+    EXPECT_EQ(vm->registers_.ReadGpr(11), 21u);
+    EXPECT_EQ(vm->registers_.ReadGpr(12), 42u) << "add right after csrrs, both operands";
+    EXPECT_EQ(vm->registers_.ReadGpr(14), 11u);
+    EXPECT_EQ(vm->memory_controller_.peekByte(0x10000000), 11u) << "sd right after csrr";
+    EXPECT_EQ(vm->registers_.ReadGpr(15), 14u);
+    EXPECT_EQ(vm->registers_.ReadGpr(17), 0u) << "beq right after csrr fell through";
+    EXPECT_EQ(vm->registers_.ReadGpr(18), 1u);
+}

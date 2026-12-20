@@ -18,6 +18,14 @@ find_package(Qt6 6.9.2 REQUIRED COMPONENTS Core Widgets Network Concurrent)
 option(ENABLE_TESTS "Build tests" OFF)
 option(LOG_PANEL "Enable LogPanel mode" OFF) # will enable log_panel
 option(DISABLE_GUI "Disable GUI components" OFF) # will disable GUI components
+# The race detector (known_issues 63): a compiler and linker flag, no
+# library. Configure a separate tree with -DATLAS_TSAN=ON -DENABLE_TESTS=ON
+# and run the StateRace tests there; see docs/TESTING.md.
+option(ATLAS_TSAN "Build with ThreadSanitizer (-fsanitize=thread)" OFF)
+if(ATLAS_TSAN)
+    add_compile_options(-fsanitize=thread -fno-omit-frame-pointer -g)
+    add_link_options(-fsanitize=thread)
+endif()
 qt_standard_project_setup()
 
 set(CMAKE_AUTOMOC ON)

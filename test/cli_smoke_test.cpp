@@ -12,6 +12,7 @@
  */
 #include <gtest/gtest.h>
 
+#include <QFile>
 #include <QFileInfo>
 #include <QProcess>
 #include <QProcessEnvironment>
@@ -104,4 +105,118 @@ TEST(CliSmoke, TheReplLoadsAndRunsOnAPipeline)
     EXPECT_EQ(r.exitCode, 0) << r.out.toStdString();
     EXPECT_TRUE(QRegularExpression(QStringLiteral("Cycles:\\s+11\\b")).match(r.out).hasMatch())
         << r.out.toStdString();
+}
+
+// Phase 1b: an ebreak pauses a run like a breakpoint. Batch mode has no
+// prompt to come back to, so it says so and goes on.
+namespace
+{
+QString ebreakProgram(const QTemporaryDir &dir)
+{
+    const QString path = dir.filePath(QStringLiteral("ebreak.s"));
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return {};
+    file.write("addi x5, x0, 7\n" // line 1
+               "ebreak\n"         // line 2, PC 0x4
+               "addi x6, x0, 9\n");
+    return path;
+}
+const QString kEbreakLine = QStringLiteral("ebreak at line 2 (PC=0x4), continuing");
+} // namespace
+
+TEST(CliSmoke, ABatchRunGoesOnPastAnEbreakAndSaysSo)
+{
+    QTemporaryDir dir;
+    const QString path = ebreakProgram(dir);
+    ASSERT_FALSE(path.isEmpty());
+    for (const char *vm : {"rvss", "rv5-nh-nf", "rv5-h-nf", "rv5-nh-f", "rv5-h-f"})
+    {
+        const CliResult r = runCli({path, QStringLiteral("--vm"), QString::fromLatin1(vm)});
+        ASSERT_TRUE(r.finished) << vm << ": the run hung on the ebreak\n" << r.out.toStdString();
+        EXPECT_EQ(r.exitCode, 0) << vm << "\n" << r.out.toStdString();
+        EXPECT_EQ(r.out.count(kEbreakLine), 1) << vm << "\n" << r.out.toStdString();
+        EXPECT_TRUE(r.out.contains(QStringLiteral("Run completed."))) << vm;
+    }
+}
+
+// The REPL (known_issues 167): a pause ends `run` with a message and gives
+// the prompt back; the next `run` goes on from there. Before, a breakpoint
+// left `run` waiting for a resume nothing could send.
+namespace
+{
+QString threeAddis(const QTemporaryDir &dir)
+{
+    const QString path = dir.filePath(QStringLiteral("three.s"));
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return {};
+    file.write("addi x5, x0, 7\n"  // line 1
+               "addi x6, x0, 8\n"  // line 2, PC 0x4
+               "addi x7, x0, 9\n"); // line 3
+    return path;
+}
+
+QStringList retiredCounts(const QString &out)
+{
+    QStringList counts;
+    auto it = QRegularExpression(QStringLiteral("Instructions retired:\\s+(\\d+)")).globalMatch(out);
+    while (it.hasNext())
+        counts << it.next().captured(1);
+    return counts;
+}
+
+/// The pause message, then a prompt: `run` returned.
+bool promptFollows(const QString &out, const QString &message)
+{
+    const qsizetype at = out.indexOf(message);
+    return at >= 0 && out.indexOf(QStringLiteral("atlas> "), at) > at;
+}
+} // namespace
+
+TEST(CliSmoke, TheReplPausesOnAnEbreakAndRunGoesOn)
+{
+    QTemporaryDir dir;
+    const QString path = ebreakProgram(dir);
+    ASSERT_FALSE(path.isEmpty());
+    const QString paused = QStringLiteral("Paused at ebreak (line 2)");
+    for (const char *vm : {"rvss", "rv5-nh-nf", "rv5-h-nf", "rv5-nh-f", "rv5-h-f"})
+    {
+        const QByteArray script = "load " + path.toLocal8Bit() + " --vm " + vm +
+                                  "\nrun\ninfo\nrun\ninfo\nexit\n";
+        const CliResult r = runCli({}, script);
+        ASSERT_TRUE(r.finished) << vm << ": the REPL hung\n" << r.out.toStdString();
+        EXPECT_EQ(r.exitCode, 0) << vm << "\n" << r.out.toStdString();
+        EXPECT_EQ(r.out.count(paused), 1) << vm << "\n" << r.out.toStdString();
+        EXPECT_TRUE(promptFollows(r.out, paused)) << vm << "\n" << r.out.toStdString();
+        EXPECT_FALSE(r.out.contains(kEbreakLine)) << vm << ": the REPL went on past it";
+        // Paused after the ebreak retired; the second run finishes the program.
+        EXPECT_EQ(retiredCounts(r.out), (QStringList{"2", "3"})) << vm << "\n"
+                                                                 << r.out.toStdString();
+    }
+}
+
+TEST(CliSmoke, TheReplPausesOnABreakpointAndRunGoesOn)
+{
+    QTemporaryDir dir;
+    const QString path = threeAddis(dir);
+    ASSERT_FALSE(path.isEmpty());
+    const QString paused = QStringLiteral("Paused at breakpoint (line 2)");
+    for (const char *vm : {"rvss", "rv5-nh-nf", "rv5-h-nf", "rv5-nh-f", "rv5-h-f"})
+    {
+        const QByteArray script = "load " + path.toLocal8Bit() + " --vm " + vm +
+                                  "\nadd_breakpoint 2\nrun\ninfo\nrun\ninfo\nexit\n";
+        const CliResult r = runCli({}, script);
+        ASSERT_TRUE(r.finished) << vm << ": the REPL hung on the breakpoint\n"
+                                << r.out.toStdString();
+        EXPECT_EQ(r.exitCode, 0) << vm << "\n" << r.out.toStdString();
+        EXPECT_EQ(r.out.count(paused), 1) << vm << "\n" << r.out.toStdString();
+        EXPECT_TRUE(promptFollows(r.out, paused)) << vm << "\n" << r.out.toStdString();
+        // Where the pause leaves the count depends on the model (a pipeline
+        // pauses at fetch); the second run finishes the program on all.
+        const QStringList counts = retiredCounts(r.out);
+        ASSERT_EQ(counts.size(), 2) << vm << "\n" << r.out.toStdString();
+        EXPECT_LT(counts[0].toInt(), 3) << vm;
+        EXPECT_EQ(counts[1], QStringLiteral("3")) << vm << "\n" << r.out.toStdString();
+    }
 }

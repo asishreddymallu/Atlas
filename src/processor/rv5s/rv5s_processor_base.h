@@ -173,7 +173,7 @@ class RV5StageVM_Base : public ProcessorBase
     void pipeline_writeback_float();
     void pipeline_writeback_double();
 
-    /// An ecall/ebreak has reached writeback: serve it, then flush and
+    /// An ecall has reached writeback: serve it, then flush and
     /// refetch everything younger (known_issues 66).
     void serve_syscall_at_writeback();
 
@@ -181,5 +181,20 @@ class RV5StageVM_Base : public ProcessorBase
     /// retired. Read and write the CSR, give rd the old value, then flush
     /// and refetch everything younger, like an ecall (known_issues 104).
     void serve_csr_at_writeback();
+
+    /// fence.i has reached writeback: write the L1 data cache back and
+    /// invalidate the instruction cache, then flush and refetch everything
+    /// younger, like a CSR instruction (known_issues 162).
+    void serve_fence_i_at_writeback();
+
+    /// ebreak has reached writeback: record it, so that a Run pauses after
+    /// this step, then flush and refetch everything younger, like an ecall
+    /// (Phase 1b).
+    void serve_ebreak_at_writeback();
+
+    /// The serializing instructions' common tail: empty IF/ID, ID/EX and
+    /// EX/MEM, drop a pending stall, and fetch next from the instruction in
+    /// MEM/WB plus 4.
+    void flush_younger_and_refetch();
 };
 }//namespace Atlas

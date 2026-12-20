@@ -75,7 +75,7 @@ QString profilerRowLabel(ProfilerRow row)
     case ProfilerRow::Flushed: return QStringLiteral("Flushed cycles");
     case ProfilerRow::FlushedBranch: return QStringLiteral("    taken branches");
     case ProfilerRow::FlushedJump: return QStringLiteral("    jumps");
-    case ProfilerRow::FlushedTrap: return QStringLiteral("    CSR and ecall");
+    case ProfilerRow::FlushedTrap: return QStringLiteral("    CSR, ecall, ebreak and fence.i");
     case ProfilerRow::Mispredictions: return metricLabel(MetricRow::Mispredictions);
     case ProfilerRow::Count: break;
     }

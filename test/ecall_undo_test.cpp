@@ -22,10 +22,10 @@
  * Every program is padded (four nops after each instruction), so the
  * no-hazard models are inside their contract.
  *
- * Not covered: re-executing a READ after undoing it. The consumed input
- * line is not part of the step delta, so the re-executed read waits
- * forever, on every model (known_issues 112). Those (k, j) sequences are
- * skipped and counted; the rest of the Read program is checked.
+ * Re-executing a READ after undoing it is covered too: the step delta
+ * carries the input line the read consumed, Undo gives it back to the front
+ * of the input queue, and Redo takes it again (known_issues 112). Before
+ * that, the re-executed read waited forever on every model.
  */
 #include "float_test_support.h"
 
@@ -132,6 +132,14 @@ const UndoProgram kPrograms[] = {
       "lbu t0, 0(a1)"},
      {"42"}},
     {"Exit", {"li a0, 0", "li a7, 10", "li s2, 5", "ecall", "li s3, 9"}, {}},
+    // Two reads, two lines: re-executing the first read after Undo must take
+    // the first line again, and the second read the second line - not the
+    // first one twice (known_issues 112).
+    {"TwoReads",
+     {"li a0, 0", "li a1, 0x10000000", "li a2, 8", "li a7, 63", "ecall", "mv s0, a0",
+      "li a0, 0", "li a1, 0x10000010", "li a2, 8", "li a7, 63", "ecall", "mv s1, a0",
+      "lbu t0, 0(a1)"},
+     {"AB", "CDE"}},
 };
 
 /// A processor with the program loaded and its input queued, and every
@@ -199,6 +207,14 @@ struct Machine
                 {
                     for (int i = 0; i < n; ++i)
                         q.Undo();
+                });
+    }
+    void redo(int n)
+    {
+        guarded([n](ProcessorBase &q)
+                {
+                    for (int i = 0; i < n; ++i)
+                        q.Redo();
                 });
     }
 };
@@ -300,10 +316,9 @@ TEST_P(EcallUndo, StepKUndoJStepJMatchesAnUninterruptedRun)
     const StraightRun run = straight(GetParam().model, dir, program);
     ASSERT_FALSE(run.hung) << "the uninterrupted run hung";
 
-    // The step that served the read, if any. Undoing it does not give the
-    // consumed input line back to the queue (known_issues 112): stepping it
-    // again waits for input that never comes, on every model. Those
-    // sequences are skipped - counted, not asserted - until 112 is fixed.
+    // The step that served the read, if any. Sequences whose undone range
+    // includes it re-execute the read: Undo must have given the consumed
+    // line back (known_issues 112), or the read waits forever.
     int readStep = 0;
     for (int s = 1; s <= run.steps; ++s)
         if (run.printed[s].find("VM_STDIN_START") != std::string::npos)
@@ -311,7 +326,7 @@ TEST_P(EcallUndo, StepKUndoJStepJMatchesAnUninterruptedRun)
     if (!program.input.empty())
         ASSERT_GT(readStep, 0) << "the read never ran";
 
-    int failures = 0, checked = 0, skipped = 0;
+    int failures = 0, checked = 0, rereads = 0;
     for (int k = 1; k <= run.steps && failures < 5; ++k)
     {
         for (int j : {1, 2, 3, k})
@@ -319,10 +334,7 @@ TEST_P(EcallUndo, StepKUndoJStepJMatchesAnUninterruptedRun)
             if (j > k || (j == k && k <= 3))
                 continue;
             if (readStep > 0 && k - j + 1 <= readStep && readStep <= k)
-            {
-                ++skipped;
-                continue;
-            }
+                ++rereads;
             ++checked;
             Machine m(GetParam().model, dir, program);
             std::string out = m.step(k);
@@ -353,5 +365,60 @@ TEST_P(EcallUndo, StepKUndoJStepJMatchesAnUninterruptedRun)
     }
     EXPECT_GT(checked, 0);
     RecordProperty("sequences_checked", checked);
-    RecordProperty("sequences_skipped_for_112", skipped);
+    RecordProperty("sequences_that_reread_the_input", rereads);
+    if (!program.input.empty())
+        EXPECT_GT(rereads, 0) << "no sequence re-executed the read";
+}
+
+// Step k, Undo j, Redo j: the state is the uninterrupted run's after k steps,
+// and the rest of the program then runs as it would have. Redo across a read
+// takes its line from the input queue again (known_issues 112); if it did
+// not, the line Undo gave back would still be queued, and the next read
+// would get it instead of its own.
+TEST_P(EcallUndo, StepKUndoJRedoJThenRunToTheEndMatchesAnUninterruptedRun)
+{
+    const UndoProgram &program = kPrograms[GetParam().program];
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const StraightRun run = straight(GetParam().model, dir, program);
+    ASSERT_FALSE(run.hung) << "the uninterrupted run hung";
+
+    int failures = 0, checked = 0;
+    for (int k = 1; k <= run.steps && failures < 5; ++k)
+    {
+        for (int j : {1, 3, k})
+        {
+            if (j > k || (j == k && k <= 3))
+                continue;
+            ++checked;
+            Machine m(GetParam().model, dir, program);
+            m.step(k);
+            m.undo(j);
+            m.redo(j);
+            if (m.hung)
+            {
+                ADD_FAILURE() << "step " << k << ", undo " << j << ", redo " << j << ": hung";
+                ++failures;
+                break;
+            }
+            const Snapshot afterRedo = snap(*m.p);
+            m.step(run.steps - k);
+            if (m.hung)
+            {
+                ADD_FAILURE() << "step " << k << ", undo " << j << ", redo " << j
+                              << ", then on to the end: hung";
+                ++failures;
+                break;
+            }
+            const Snapshot atEnd = snap(*m.p);
+            if (!(afterRedo == run.after[k]) || !(atEnd == run.after[run.steps]))
+            {
+                ADD_FAILURE() << "step " << k << ", undo " << j << ", redo " << j << ":"
+                              << describe(afterRedo, run.after[k]) << " | at the end:"
+                              << describe(atEnd, run.after[run.steps]);
+                ++failures;
+            }
+        }
+    }
+    EXPECT_GT(checked, 0);
 }

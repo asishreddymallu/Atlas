@@ -13,40 +13,26 @@ void RV5StageVM_Base::Run()
     RunScope scope(*this);
     while (!stop_requested_ && (program_counter_ < program_size_ || !is_pipeline_drained()))
     {
-        if (last_breakpoint_pc_ && program_counter_ != *last_breakpoint_pc_)
-        {
-            last_breakpoint_pc_.reset();
-        }
-
-        // if we hit a break point (and it's a new PC), we pause execution
-        // This prevents firing the same breakpoint multiple times during stalls
-        if (std::find(breakpoints_.begin(), breakpoints_.end(), program_counter_) !=
-                breakpoints_.end() && program_counter_ != last_breakpoint_pc_)
+        // A breakpoint at a new PC pauses the run; the check holds the
+        // breakpoints' lock only for the lookup (known_issues 63).
+        if (TakeBreakpointHit(program_counter_))
         {
             pause_requested_ = true;
-            last_breakpoint_pc_ = program_counter_;
             emit processorPausedAtBreakpointSignal();
         }
 
-        {
-            QMutexLocker locker(&pause_mutex_);
-            // using while because thie wait can be interrupted by spurious wakeups
-            while (pause_requested_ && !stop_requested_)
-            {
-                pause_wait_condition_.wait(&pause_mutex_);
-            }
-
-            if (stop_requested_) // if we were requested to stop while paused
-                break;
-        }
+        if (WaitWhilePaused()) // a stop, or a pause that returns (167)
+            break;
         StepAndNotify();
+        // An ebreak retired in that step: pause like a breakpoint (Phase 1b).
+        PauseIfEbreakRetired();
 
         // handling the delay
         {
-            QMutexLocker locker(&pause_mutex_);
+            std::unique_lock<std::mutex> locker(pause_mutex_);
             if (stop_requested_ || pause_requested_)
                 continue;
-            pause_wait_condition_.wait(&pause_mutex_, step_delay_);
+            pause_wait_condition_.wait_for(locker, std::chrono::milliseconds(step_delay_));
             // we wait for step_delay_ milliseconds or until notified to wake up
         }
     }
@@ -61,7 +47,7 @@ void RV5StageVM_Base::Run()
 
 bool RV5StageVM_Base::StepAndNotify()
 {
-    QMutexLocker locker(&step_mutex_);
+    std::lock_guard<std::mutex> locker(step_mutex_);
     if (program_counter_ >= program_size_ && is_pipeline_drained())
     {
         return false;
@@ -71,16 +57,23 @@ bool RV5StageVM_Base::StepAndNotify()
     // The instruction in MEM/WB is the one pipeline_writeback() retires in
     // this Step() (it counts every non-bubble there, :670-676).
     const uint64_t retiring = mem_wb_reg_.pc;
-    Step();
-    SetActiveWireNames();
-    cpi_ = instructions_retired_
-               ? static_cast<float>(cycle_s_) / static_cast<float>(instructions_retired_)
-               : 0.0f;
-    ipc_ = cycle_s_ ? static_cast<float>(instructions_retired_) / static_cast<float>(cycle_s_)
-                    : 0.0f;
+    {
+        // On the run thread the step changes the state under the state lock,
+        // so the UI's reads wait for a whole cycle; it is released before
+        // the emits below (state_lock.h, known_issues 63). A manual step runs
+        // on the UI thread with the worker parked, and takes nothing.
+        StateGuard guard(OnRunThread() ? &state_lock_ : nullptr);
+        Step();
+        SetActiveWireNames();
+        cpi_ = instructions_retired_
+                   ? static_cast<float>(cycle_s_) / static_cast<float>(instructions_retired_)
+                   : 0.0f;
+        ipc_ = cycle_s_ ? static_cast<float>(instructions_retired_) / static_cast<float>(cycle_s_)
+                        : 0.0f;
 
-    setProcessorState();
-    processor_state_.retiredPC = retiring;
+        setProcessorState();
+        processor_state_.retiredPC = retiring;
+    }
     emitCircuitState();
     emit processorClockedSignal(processor_state_);
     // An exit service reached by this manual step ends the program here,
@@ -100,6 +93,13 @@ void RV5StageVM_Base::DebugRun()
         Step();
         std::cout << "Cycle: " << cycle_s_ << " | PC: 0x" << std::hex << program_counter_
                   << std::dec << std::endl;
+        if (EbreakRetiredPc() && !ProgramEnded())
+        {
+            // As rvss's DebugRun stops at a breakpoint (Phase 1b).
+            std::cout << "VM_BREAKPOINT_HIT " << *EbreakRetiredPc() << std::endl;
+            output_status_ = "VM_BREAKPOINT_HIT";
+            break;
+        }
     }
 #ifdef VM_DEBUG_PRINTS
     print_pipeline_registers_debug();
@@ -120,7 +120,8 @@ void RV5StageVM_Base::Reset()
     cpi_                   = 0;
     ipc_                   = 0;
     pc_redirected_        = false;
-    last_breakpoint_pc_.reset(); // Clear breakpoint tracking on reset
+    ClearBreakpointTracking();
+    ClearEbreakRetired();
 
     registers_.Reset();
     memory_controller_.reset();
@@ -139,6 +140,7 @@ void RV5StageVM_Base::Reset()
 
 void RV5StageVM_Base::begin_step_delta()
 {
+    ClearEbreakRetired(); // only the step that retires one is marked
     current_delta_                           = RV5StageStepDelta{};
     current_delta_.old_pc                    = program_counter_;
     current_delta_.old_cycle                 = cycle_s_;
@@ -151,6 +153,7 @@ void RV5StageVM_Base::begin_step_delta()
     current_delta_.pipeline_register_change.old_id_ex_reg  = id_ex_reg_;
     current_delta_.pipeline_register_change.old_ex_mem_reg = ex_mem_reg_;
     current_delta_.pipeline_register_change.old_mem_wb_reg = mem_wb_reg_;
+    memory_controller_.beginStep();
     trace_begin();
 }
 
@@ -170,6 +173,7 @@ void RV5StageVM_Base::finalize_step_delta()
 
     trace_finalize();
     current_delta_.trace = trace_pending_;
+    current_delta_.memory_system_change = memory_controller_.commitStep();
 
     undo_stack_.push(current_delta_);
     while (!redo_stack_.empty())
@@ -700,14 +704,18 @@ void RV5StageVM_Base::pipeline_writeback()
     }
 
     // ecall and ebreak (SYSTEM, funct3 0 - the same test rvss uses). They
-    // write no register. An ecall is served (and flushes); an ebreak retires
-    // as a no-op, with no service and no flush (known_issues 120).
+    // write no register. An ecall is served; an ebreak is recorded, so that a
+    // Run pauses after this step (Phase 1b). Both flush and refetch.
     if ((mem_wb_reg_.instruction & 0b1111111) == 0b1110011 &&
         ((mem_wb_reg_.instruction >> 12) & 0b111) == 0b000)
     {
         if (instruction_set::isEcall(mem_wb_reg_.instruction))
         {
             serve_syscall_at_writeback();
+        }
+        else
+        {
+            serve_ebreak_at_writeback();
         }
         return;
     }
@@ -716,6 +724,13 @@ void RV5StageVM_Base::pipeline_writeback()
     if ((mem_wb_reg_.instruction & 0b1111111) == 0b1110011)
     {
         serve_csr_at_writeback();
+        return;
+    }
+
+    // fence.i: served here too, like a CSR instruction (known_issues 162).
+    if (instruction_set::isFenceI(mem_wb_reg_.instruction))
+    {
+        serve_fence_i_at_writeback();
         return;
     }
 
@@ -828,12 +843,37 @@ void RV5StageVM_Base::serve_syscall_at_writeback()
     //
     // The cost is the flush: three bubbles per ecall.
     ServeSyscall(current_delta_);
+    flush_younger_and_refetch();
+}
 
+void RV5StageVM_Base::flush_younger_and_refetch()
+{
     if_id_reg_.reset();
     id_ex_reg_.reset();
     ex_mem_reg_.reset();
     stall_cycles_ = 0; // a stall counting down was for a flushed instruction
     redirect_pc(mem_wb_reg_.pc + 4);
+}
+
+void RV5StageVM_Base::serve_fence_i_at_writeback()
+{
+    // Zifencei: after fence.i the hart fetches what earlier stores wrote.
+    // Everything older has retired, so every earlier store has written L1
+    // (WB runs first in Step(), MEM after it). Write L1 back to L2 and
+    // invalidate the instruction cache, then flush the instructions already
+    // fetched after the fence.i and refetch them from pc + 4 - the same
+    // placement and cost as a CSR instruction (known_issues 162).
+    memory_controller_.fenceI();
+    flush_younger_and_refetch();
+}
+
+void RV5StageVM_Base::serve_ebreak_at_writeback()
+{
+    // Everything older has retired and nothing younger may: flush and
+    // refetch from pc + 4, as for an ecall (D7). The run loop pauses after
+    // this step (PauseIfEbreakRetired), like a breakpoint (Phase 1b).
+    NoteEbreakRetired(mem_wb_reg_.pc);
+    flush_younger_and_refetch();
 }
 
 void RV5StageVM_Base::serve_csr_at_writeback()
@@ -887,11 +927,7 @@ void RV5StageVM_Base::serve_csr_at_writeback()
             current_delta_.register_changes.push_back({rd, 0, old_gpr, old_value});
     }
 
-    if_id_reg_.reset();
-    id_ex_reg_.reset();
-    ex_mem_reg_.reset();
-    stall_cycles_ = 0;
-    redirect_pc(mem_wb_reg_.pc + 4);
+    flush_younger_and_refetch();
 }
 
 void RV5StageVM_Base::pipeline_writeback_float()
@@ -1094,7 +1130,7 @@ bool RV5StageVM_Base::is_pipeline_drained() const
 
 void RV5StageVM_Base::Undo()
 {
-    QMutexLocker locker(&step_mutex_);
+    std::lock_guard<std::mutex> locker(step_mutex_);
     if (undo_stack_.empty())
     {
         return;
@@ -1102,6 +1138,7 @@ void RV5StageVM_Base::Undo()
 
     RV5StageStepDelta last = undo_stack_.top();
     undo_stack_.pop();
+    ClearEbreakRetired();
 
     for (auto it = last.register_changes.rbegin(); it != last.register_changes.rend(); ++it)
     {
@@ -1122,16 +1159,23 @@ void RV5StageVM_Base::Undo()
         }
     }
 
-    for (auto it = last.memory_changes.rbegin(); it != last.memory_changes.rend(); ++it)
+    // Every layer back exactly as it was (83). Only if a cache was
+    // reconfigured since the step does that fail; then the old bytes go back
+    // through the cache, like the store being undone - bypassing it would
+    // leave the new value in a dirty L1 line, where every later read sees it.
+    if (!memory_controller_.revertStep(last.memory_system_change))
     {
-        const auto &change = *it;
-        for (size_t i = 0; i < change.old_bytes_vec.size(); ++i)
+        for (auto it = last.memory_changes.rbegin(); it != last.memory_changes.rend(); ++it)
         {
-            // Through the cache, like the store being undone: bypassing it would leave the
-            // new value in a dirty L1 line, where every later read still sees it.
-            memory_controller_.writeByte(change.address + i, change.old_bytes_vec[i]);
+            const auto &change = *it;
+            for (size_t i = 0; i < change.old_bytes_vec.size(); ++i)
+            {
+                memory_controller_.writeByte(change.address + i, change.old_bytes_vec[i]);
+            }
         }
     }
+
+    ReturnConsumedInput(last);
 
     program_counter_ = last.old_pc;
     cycle_s_ = last.old_cycle;
@@ -1172,7 +1216,7 @@ void RV5StageVM_Base::Undo()
 
 void RV5StageVM_Base::Redo()
 {
-    QMutexLocker locker(&step_mutex_);
+    std::lock_guard<std::mutex> locker(step_mutex_);
     if (redo_stack_.empty())
     {
         return;
@@ -1180,6 +1224,7 @@ void RV5StageVM_Base::Redo()
 
     RV5StageStepDelta next = redo_stack_.top();
     redo_stack_.pop();
+    ClearEbreakRetired();
 
     for (const auto &change : next.register_changes)
     {
@@ -1199,13 +1244,18 @@ void RV5StageVM_Base::Redo()
         }
     }
 
-    for (const auto &change : next.memory_changes)
+    if (!memory_controller_.reapplyStep(next.memory_system_change))
     {
-        for (size_t i = 0; i < change.new_bytes_vec.size(); ++i)
+        for (const auto &change : next.memory_changes)
         {
-            memory_controller_.writeByte(change.address + i, change.new_bytes_vec[i]);
+            for (size_t i = 0; i < change.new_bytes_vec.size(); ++i)
+            {
+                memory_controller_.writeByte(change.address + i, change.new_bytes_vec[i]);
+            }
         }
     }
+
+    RetakeConsumedInput(next);
 
     program_counter_ = next.new_pc;
     cycle_s_ = next.new_cycle;
@@ -1357,12 +1407,13 @@ bool writes(const Producer &p, const Source &s)
 
 RedirectKind wbRedirect(const MEM_WB_Register &wb)
 {
+    if (wb.pc != INVALID_PC && instruction_set::isFenceI(wb.instruction))
+        return RedirectKind::FenceI;
     if (wb.pc == INVALID_PC || (wb.instruction & 0b1111111) != 0b1110011)
         return RedirectKind::None;
     if (((wb.instruction >> 12) & 0b111) != 0)
         return RedirectKind::Csr;
-    // An ebreak is not served and flushes nothing (known_issues 120).
-    return instruction_set::isEcall(wb.instruction) ? RedirectKind::Ecall : RedirectKind::None;
+    return instruction_set::isEcall(wb.instruction) ? RedirectKind::Ecall : RedirectKind::Ebreak;
 }
 } // namespace
 
@@ -1415,7 +1466,8 @@ void RV5StageVM_Base::trace_begin()
         t.redirect.byId = t.occ[resolver].id;
         t.redirect.byPc = t.occ[resolver].pc;
     }
-    const bool wbFlush     = t.redirect.kind == RedirectKind::Csr || t.redirect.kind == RedirectKind::Ecall;
+    const bool wbFlush     = t.redirect.kind == RedirectKind::Csr || t.redirect.kind == RedirectKind::Ecall ||
+                         t.redirect.kind == RedirectKind::FenceI || t.redirect.kind == RedirectKind::Ebreak;
     const bool branchFlush = t.redirect.kind == RedirectKind::Branch;
 
     // RAW dependences of the instruction in ID on producers in EX and MEM,
@@ -1591,7 +1643,9 @@ void RV5StageVM_Base::trace_finalize()
     case RedirectKind::Jump: emptied = 2; break;
     case RedirectKind::Branch: emptied = 3; break;
     case RedirectKind::Csr:
-    case RedirectKind::Ecall: emptied = 4; break;
+    case RedirectKind::Ecall:
+    case RedirectKind::FenceI:
+    case RedirectKind::Ebreak: emptied = 4; break;
     case RedirectKind::None: emptied = 0; break;
     }
     for (size_t s = 0; s < emptied; ++s)

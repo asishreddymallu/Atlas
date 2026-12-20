@@ -59,6 +59,9 @@ QVariant CacheModel::data(const QModelIndex &index, int role) const
     if (!m_cache || !index.isValid() || index.row() >= rowCount() ||
         index.column() >= columnCount())
         return QVariant();
+    // A Run may be changing these lines on the worker thread. Unless held:
+    // a run on this thread can reach here from inside its step (state_lock.h).
+    StateGuardUnlessHeld guard(m_cache->stateLock());
 
     size_t set_index = rowToSetIndex(index.row());
     size_t way_index = rowToWayIndex(index.row());
@@ -224,6 +227,9 @@ int CacheModel::addressToRow(uint64_t address) const
 
 int CacheModel::addressToHitRow(uint64_t address) const
 {
+    // Called from the hit slot, which a run on this thread calls inside its
+    // step: unless held (state_lock.h).
+    StateGuardUnlessHeld guard(m_cache->stateLock());
     size_t setIndex = m_cache->getSetIndex(address);
     uint64_t tag = m_cache->getTag(address);
     for (size_t wayIndex = 0; wayIndex < m_cache->getWayCount(); ++wayIndex)

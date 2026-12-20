@@ -293,6 +293,18 @@ void ProcessorManager::updateEditorHighlight(const std::vector<uint64_t>& progra
 
     static const std::array<std::string, 5> pcToStageLable = {"IF","ID", "EX", "MEM", "WB"};
 
+    // The ebreak this step retired is why the run pauses, so its line is
+    // marked as well, though the PC has moved past it. First, so that it
+    // keeps its label if a stage holds the same line.
+    if (const std::optional<uint64_t> ebreakPc = m_currentProcessor->EbreakRetiredPc())
+    {
+        const auto instructionNumber = static_cast<unsigned int>(*ebreakPc / 4);
+        addHighlightIfMapped(m_currentProgram.instruction_number_line_number_mapping,
+                             instructionNumber, "ebreak", editorLines);
+        addHighlightIfMapped(m_currentProgram.instruction_number_disassembly_mapping,
+                             instructionNumber, "ebreak", disassemblyLines);
+    }
+
     if(m_currentProcessorType == ProcessorType::RVSS)
     {
         auto programCounter = programCounters[0];
@@ -348,6 +360,8 @@ int ProcessorManager::resolveCurrentSourceLine() const
 
 void ProcessorManager::run()
 {
+    // On every run, so a processor switched in since keeps the setting.
+    m_currentProcessor->SetReturnOnPause(m_runReturnsOnPause);
     try
     {
         m_currentProcessor->Run();
@@ -358,13 +372,18 @@ void ProcessorManager::run()
     }
 }
 
-void ProcessorManager::step()
+bool ProcessorManager::step()
 {
+    // A run that is going owns the processor; the window disables Step then,
+    // and this refuses it too (known_issues 63). Paused, the run waits for
+    // exactly this.
+    if (!m_currentProcessor->ManualStepAllowed())
+        return false;
     // At the end there is nothing to step. Stepping used to reach the reset
     // below; now the end is a state the program stays in until Undo walks
     // back from it or a reload, Stop or switch replaces it.
     if (m_currentProcessor->ProgramEnded())
-        return;
+        return false;
     try
     {
         if (!m_currentProcessor->StepAndNotify())
@@ -381,6 +400,7 @@ void ProcessorManager::step()
     {
         emit runErrorSignal(QString::fromStdString(e.what()), resolveCurrentSourceLine());
     }
+    return true;
 }
 
 void ProcessorManager::debugRun()
@@ -400,6 +420,33 @@ bool ProcessorManager::programEnded() const
     return m_currentProcessor->ProgramEnded();
 }
 
+std::optional<uint64_t> ProcessorManager::ebreakPc() const
+{
+    return m_currentProcessor->EbreakRetiredPc();
+}
+
+std::optional<int> ProcessorManager::ebreakLine() const
+{
+    const std::optional<uint64_t> pc = ebreakPc();
+    if (!pc)
+        return std::nullopt;
+    return lineOfPc(*pc);
+}
+
+std::optional<int> ProcessorManager::lineOfPc(uint64_t pc) const
+{
+    const auto &mapping = m_currentProgram.instruction_number_line_number_mapping;
+    const auto  it      = mapping.find(static_cast<unsigned int>(pc / 4));
+    if (it == mapping.end())
+        return std::nullopt;
+    return static_cast<int>(it->second);
+}
+
+void ProcessorManager::setRunReturnsOnPause(bool on)
+{
+    m_runReturnsOnPause = on;
+}
+
 bool ProcessorManager::stop()
 {
     return m_currentProcessor->StopAndReset();
@@ -414,10 +461,14 @@ void ProcessorManager::resume()
 }
 void ProcessorManager::undo()
 {
+    if (!m_currentProcessor->ManualStepAllowed())
+        return; // a run is going (see step())
     m_currentProcessor->Undo();
 }
 void ProcessorManager::redo()
 {
+    if (!m_currentProcessor->ManualStepAllowed())
+        return; // a run is going (see step())
     // Redo restores a saved cycle rather than running it, so the state it
     // emits has no fresh retiredPC; the profiler replays what it undid.
     m_profiler.setReplayingRedo(true);
@@ -485,38 +536,47 @@ const Profiler* ProcessorManager::getProfiler() const
     return &m_profiler;
 }
 
+// The counter getters read what the run thread writes each cycle, so they
+// hold the state lock (state_lock.h, known_issues 63).
 uint64_t ProcessorManager::getProgramCounter() const
 {
+    StateGuard guard(m_currentProcessor->stateLock());
     return m_currentProcessor->program_counter_;
 }
 
 float ProcessorManager::getCPI() const
 {
+    StateGuard guard(m_currentProcessor->stateLock());
     return m_currentProcessor->cpi_;
 }
 
 float ProcessorManager::getIPC() const
 {
+    StateGuard guard(m_currentProcessor->stateLock());
     return m_currentProcessor->ipc_;
 }
 
 unsigned int ProcessorManager::getBranchMispredictions() const
 {
+    StateGuard guard(m_currentProcessor->stateLock());
     return m_currentProcessor->branch_mispredictions_;
 }
 
 unsigned int ProcessorManager::getStallCycles() const
 {
+    StateGuard guard(m_currentProcessor->stateLock());
     return m_currentProcessor->stall_cycles_;
 }
 
 unsigned int ProcessorManager::getCycles() const
 {
+    StateGuard guard(m_currentProcessor->stateLock());
     return m_currentProcessor->cycle_s_;
 }
 
 ProcessorMetrics ProcessorManager::metrics() const
 {
+    StateGuard guard(m_currentProcessor->stateLock());
     const ProcessorBase &p = *m_currentProcessor;
     ProcessorMetrics     m;
     m.cycles  = p.cycle_s_;
@@ -562,6 +622,7 @@ ProcessorMetrics ProcessorManager::metrics() const
 
 unsigned int ProcessorManager::getInstructionsRetired() const
 {
+    StateGuard guard(m_currentProcessor->stateLock());
     return m_currentProcessor->instructions_retired_;
 }
 

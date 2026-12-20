@@ -27,6 +27,10 @@ void CacheLiveObserver::attach(Cache *cache)
 
 void CacheLiveObserver::resync()
 {
+    // Order: the state guard, then m_mutex. onAccess never takes the guard:
+    // it is the one slot that runs on the stepping thread while that thread
+    // holds it (see processor/state_lock.h).
+    StateGuard guard(m_cache ? m_cache->stateLock() : nullptr);
     CacheSnapshot snapshot = m_cache ? m_cache->snapshot() : CacheSnapshot{};
     std::lock_guard<std::mutex> lock(m_mutex);
     const bool geometryChanged = snapshot.sets != m_state.snapshot.sets ||

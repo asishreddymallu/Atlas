@@ -58,7 +58,7 @@ void Cache::setupCache(size_t setCount, size_t lineSize, size_t wayCount)
 
     // Recorded line indices mean nothing in a new geometry.
     ++m_generation;
-    clearHistory();
+    abandonStep();
 }
 
 Cache::Cache(MemoryDevice &memory, size_t setCount, size_t lineSize, size_t wayCount,
@@ -73,11 +73,15 @@ Cache::Cache(MemoryDevice &memory, size_t setCount, size_t lineSize, size_t wayC
 
 void Cache::reconfigure(CacheConfig newConfig)
 {
-    flush(); // write back all dirty lines to memory and invalidate cache before reconfiguring
-    m_writePolicy       = newConfig.writePolicy;
-    m_allocationPolicy  = newConfig.allocationPolicy;
-    m_ReplacementPolicy = createPolicy(newConfig.replacementPolicy, m_customPolicyScriptPath);
-    setupCache(newConfig.lineCount, newConfig.lineSizeInBytes, newConfig.wayCount);
+    {
+        // The UI calls this; a Run may be stepping the same cache.
+        StateGuard guard(m_stateLock);
+        flush(); // write back all dirty lines to memory and invalidate cache before reconfiguring
+        m_writePolicy       = newConfig.writePolicy;
+        m_allocationPolicy  = newConfig.allocationPolicy;
+        m_ReplacementPolicy = createPolicy(newConfig.replacementPolicy, m_customPolicyScriptPath);
+        setupCache(newConfig.lineCount, newConfig.lineSizeInBytes, newConfig.wayCount);
+    }
     emit cacheReconfiguredSignal(newConfig);
 }
 
@@ -342,14 +346,15 @@ void Cache::beginStep()
     m_pendingChange.oldWriteBackCount = m_writeBackCount;
     m_pendingChange.oldEvictionCount  = m_evictionCount;
     m_pendingChange.oldTimestamp      = m_timestampCounter;
+    m_pendingChange.generation        = m_generation;
     m_recording                       = true;
 }
 
-void Cache::commitStep()
+CacheChange Cache::commitStep()
 {
     if (!m_recording)
     {
-        beginStep(); // still push an entry, so the history stays in step with the processor
+        beginStep(); // nothing recorded: an empty change, counters unchanged
     }
     for (auto &saved : m_pendingChange.lines)
     {
@@ -360,33 +365,33 @@ void Cache::commitStep()
     m_pendingChange.newWriteBackCount = m_writeBackCount;
     m_pendingChange.newEvictionCount  = m_evictionCount;
     m_pendingChange.newTimestamp      = m_timestampCounter;
-    m_undoBuffer.push(std::move(m_pendingChange));
-    m_pendingChange = CacheChange{};
-    m_recording     = false;
+    CacheChange change = std::move(m_pendingChange);
+    abandonStep();
+    return change;
 }
 
-void Cache::undoStep()
+bool Cache::revertStep(const CacheChange &change)
 {
-    if (!m_undoBuffer.canUndo())
+    if (change.generation != m_generation)
     {
-        return;
+        return false;
     }
-    restoreStep(m_undoBuffer.current(), false);
-    m_undoBuffer.undo();
+    restoreStep(change, false);
+    return true;
 }
 
-void Cache::redoStep()
+bool Cache::reapplyStep(const CacheChange &change)
 {
-    if (auto change = m_undoBuffer.redo())
+    if (change.generation != m_generation)
     {
-        restoreStep(change->get(), true);
+        return false;
     }
+    restoreStep(change, true);
+    return true;
 }
 
-void Cache::clearHistory()
+void Cache::abandonStep()
 {
-    m_undoBuffer.clear();
-    m_undoBuffer.push(CacheChange{}); // empty first entry, see UndoBuffer
     m_pendingChange = CacheChange{};
     m_recording     = false;
 }
@@ -692,7 +697,40 @@ void Cache::reset()
     m_missCount = 0;
     m_writeBackCount = 0;
     m_evictionCount = 0;
-    clearHistory();
+    abandonStep();
+    updateStats();
+}
+
+void Cache::writeBackDirtyLines()
+{
+    for (size_t setIndex = 0; setIndex < m_setCount; ++setIndex)
+    {
+        for (size_t wayIndex = 0; wayIndex < m_wayCount; ++wayIndex)
+        {
+            const CacheLine &line = m_sets[setIndex][wayIndex];
+            if (line.valid && line.dirty)
+            {
+                writeBack(setIndex, wayIndex);
+            }
+        }
+    }
+    emit cacheLineUpdatedSignal(0);
+    updateStats();
+}
+
+void Cache::invalidateAll()
+{
+    for (size_t setIndex = 0; setIndex < m_setCount; ++setIndex)
+    {
+        for (size_t wayIndex = 0; wayIndex < m_wayCount; ++wayIndex)
+        {
+            if (m_sets[setIndex][wayIndex].valid)
+            {
+                lineForWrite(setIndex, wayIndex).valid = false;
+            }
+        }
+    }
+    emit cacheLineUpdatedSignal(0);
     updateStats();
 }
 
@@ -728,24 +766,32 @@ void Cache::updateStats()
 
 void Cache::loadCustomPolicyScript(const std::string &path)
 {
-    m_customPolicyScriptPath = path;
-    ReplacementPolicy old_replacement_policy = m_ReplacementPolicy->type();
-    std::string old_script_path;
-    if (old_replacement_policy == ReplacementPolicy::Custom)
+    bool loaded = false;
+    std::string message;
     {
-        old_script_path = dynamic_cast<CustomReplacementPolicy*>(m_ReplacementPolicy.get())->getScriptPath();
+        // The UI calls this; a Run may be stepping the same cache.
+        StateGuard guard(m_stateLock);
+        m_customPolicyScriptPath = path;
+        ReplacementPolicy old_replacement_policy = m_ReplacementPolicy->type();
+        std::string old_script_path;
+        if (old_replacement_policy == ReplacementPolicy::Custom)
+        {
+            old_script_path = dynamic_cast<CustomReplacementPolicy*>(m_ReplacementPolicy.get())->getScriptPath();
+        }
+        try
+        {
+            m_ReplacementPolicy = createPolicy(ReplacementPolicy::Custom, m_customPolicyScriptPath);
+            loaded  = true;
+            message = m_customPolicyScriptPath;
+        }
+        catch (const std::exception &e)
+        {
+            message             = e.what();
+            m_ReplacementPolicy = createPolicy(old_replacement_policy,
+                                    old_script_path); // revert to old policy on failure
+        }
     }
-    try
-    {
-        m_ReplacementPolicy = createPolicy(ReplacementPolicy::Custom, m_customPolicyScriptPath);
-        emit customPolicyScriptLoadedSignal(true, m_customPolicyScriptPath);
-    }
-    catch (const std::exception &e)
-    {
-        emit customPolicyScriptLoadedSignal(false, e.what());
-        m_ReplacementPolicy = createPolicy(old_replacement_policy,
-                                old_script_path); // revert to old policy on failure
-    }
+    emit customPolicyScriptLoadedSignal(loaded, message);
 }
 
 // Statistics

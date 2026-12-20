@@ -13,23 +13,23 @@
 #include "processor/execution_trace.h"
 #include "processor/processor_state.h"
 #include "processor/registers.h"
+#include "processor/state_lock.h"
 #include "ui/processor_tab/circuit_scene.h"
 #include "processor/processor_constants.h"
 #include "common/undo_buffer.h"
 #include <QList>
 #include <QMap>
-#include <QMutex>
 #include <QString>
-#include <QWaitCondition>
 #include <QWidget>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <queue>
+#include <deque>
 #include <stack>
 #include <string>
 #include <vector>
@@ -79,6 +79,14 @@ struct StepDelta
     unsigned int new_total_stall_cycles{};
     std::vector<RegisterChange> register_changes{};
     std::vector<MemoryChange> memory_changes{};
+    /// The input line an ecall read took from the input queue in this step.
+    /// Undo puts it back at the front, Redo takes it again (known_issues 112).
+    std::optional<std::string> consumed_input{};
+    /// What the step changed in the caches and main memory, layer by layer.
+    /// Undo and Redo restore it exactly (known_issues 83); memory_changes
+    /// above remain the architectural record (the fallback, and the
+    /// scheduler's reorder gate).
+    MemorySystemChange memory_system_change{};
     /// The trace record this step made (WP-02); Redo pushes it again.
     TraceCycle trace{};
 };
@@ -98,11 +106,17 @@ class ProcessorBase : public QObject
     std::atomic<bool> pause_requested_ {false};
     // one shot flag, when set the next ClearStop() leaves the processor paused (used by debug run)
     std::atomic<bool> start_paused_ {false};
+    // The run loop is waiting in its pause (WaitWhilePaused).
+    std::atomic<bool> worker_parked_ {false};
+    // A pause ends the run instead (SetReturnOnPause).
+    std::atomic<bool> return_on_pause_ {false};
 
-    QMutex pause_mutex_;
-    QWaitCondition pause_wait_condition_;
+    // std, not Qt: QWaitCondition lets go of its mutex inside Qt, which a
+    // race-detector build cannot see (docs/TESTING.md, ATLAS_TSAN).
+    std::mutex pause_mutex_;
+    std::condition_variable pause_wait_condition_;
     // serializes cycles between the run thread and manual steps from the gui thread
-    QMutex step_mutex_;
+    std::mutex step_mutex_;
 
     // ─────────────────── THREADING INVARIANT ───────────────────────────
     // The processor object lives on a worker QThread (main_window.cpp
@@ -136,8 +150,8 @@ class ProcessorBase : public QObject
     //
     // worker_in_run_ is true for exactly as long as a Run()/DebugRun()
     // loop is executing on the worker; RunScope maintains it.
-    QMutex run_state_mutex_;
-    QWaitCondition run_idle_condition_;
+    std::mutex run_state_mutex_;
+    std::condition_variable run_idle_condition_;
     bool worker_in_run_{false};
     // The thread worker_in_run_ was set on, i.e. the thread currently
     // inside Run(). RequestStop() compares against it: a stop asked for
@@ -190,9 +204,17 @@ class ProcessorBase : public QObject
 
     std::mutex input_mutex_;
     std::condition_variable input_cv_;
-    std::queue<std::string> input_queue_;
+    // A deque, not a queue: Undo of a read puts the line it consumed back at
+    // the front (known_issues 112).
+    std::deque<std::string> input_queue_;
 
+    // Under breakpoints_mutex_, with last_breakpoint_pc_: the UI sets them
+    // during a run and the run loop reads them (known_issues 63). The loop
+    // asks TakeBreakpointHit(), which holds the lock only for the lookup.
+    mutable std::mutex breakpoints_mutex_;
     std::vector<uint64_t> breakpoints_;
+    /// See EbreakRetiredPc(). UINT64_MAX: the latest step retired no ebreak.
+    std::atomic<uint64_t> ebreak_retired_pc_{UINT64_MAX};
     std::optional<uint64_t> last_breakpoint_pc_{std::nullopt}; // Track last PC where we paused at breakpoint
     // This is to prevent multiple pause signals when we are paused at a breakpoint and the user
     // tries to resume but the PC hasn't moved yet
@@ -219,6 +241,11 @@ class ProcessorBase : public QObject
 
     MemoryController memory_controller_;
     RegisterFile registers_;
+    /// Held by the run thread while a step changes the state and by the UI
+    /// while it reads it (state_lock.h, known_issues 63). The register file,
+    /// the memory controller and its caches carry a pointer to it.
+    StateLock state_lock_;
+    StateLock *stateLock() { return &state_lock_; }
 
     /// The value a CSR instruction reads from `csr`. cycle (0xC00) and
     /// instret (0xC02) are live: the cycle count as the model has counted it
@@ -311,6 +338,39 @@ class ProcessorBase : public QObject
     void AddBreakpoint(uint64_t val, bool is_line = true);
     void RemoveBreakpoint(uint64_t val, bool is_line = true);
     bool CheckBreakpoint(uint64_t address);
+    /**@brief The run loop's breakpoint check, under breakpoints_mutex_: true
+     * if `pc` has a breakpoint the run has not just paused at (it then
+     * records the pause). Leaving that PC re-arms it.
+     */
+    bool TakeBreakpointHit(uint64_t pc);
+    /// The run paused at `pc` for another reason (an ebreak): a breakpoint
+    /// there does not pause again until the PC has moved on.
+    void SuppressBreakpointAt(uint64_t pc);
+    /// Reset: forget the last breakpoint paused at.
+    void ClearBreakpointTracking();
+
+    /**@brief True when ProcessorManager::step() may step: no run is going,
+     * or the run is parked in its pause (a breakpoint, an ebreak, Pause, a
+     * Debug Run). A step under a running worker would race it (known_issues
+     * 63), so it is refused. A run asked to pause but not parked yet is
+     * waited for, up to a second, so a Step in that moment is not lost.
+     */
+    bool ManualStepAllowed();
+    /**@brief The run loop's pause: waits while paused, with worker_parked_
+     * set so a manual step is allowed meanwhile. With SetReturnOnPause(true)
+     * it does not wait: it clears the pause and the run returns.
+     * @return true if the loop must end: a stop ended the wait, or the run
+     * returns on a pause.
+     */
+    bool WaitWhilePaused();
+    /**@brief A pause (a breakpoint, an ebreak) ends Run() instead of waiting
+     * for a resume, and the next Run() goes on from there. For a caller that
+     * runs on its own thread and so could never resume it: the CLI REPL
+     * (known_issues 167). Off by default; the window resumes from the UI.
+     */
+    void SetReturnOnPause(bool on) { return_on_pause_ = on; }
+    /// True on the thread that is inside this processor's Run()/DebugRun().
+    bool OnRunThread() const;
 
     void RequestStop();
     void RequestPause();
@@ -413,6 +473,13 @@ class ProcessorBase : public QObject
      */
     bool TakeProgramExit();
 
+    /**@brief The PC of the ebreak the latest step retired, if it retired
+     * one. Set by that step, cleared by the next step, Undo, Redo and Reset.
+     * Atomic, so the UI may ask from its own thread while the run is
+     * paused on the ebreak.
+     */
+    std::optional<uint64_t> EbreakRetiredPc() const;
+
     /// RAII marker for a Run()/DebugRun() loop body.
     struct RunScope
     {
@@ -465,9 +532,28 @@ class ProcessorBase : public QObject
     void PushInput(const std::string &input)
     {
         std::lock_guard<std::mutex> lock(input_mutex_);
-        input_queue_.push(input);
+        input_queue_.push_back(input);
         input_cv_.notify_one();
     }
+    /// Undo of a step that served a read: its line goes back to the front
+    /// of the input queue, so re-executing the read takes it again (112).
+    void ReturnConsumedInput(const StepDelta &undone);
+    /// Redo of that step: the line is taken from the front again, as the
+    /// read did.
+    void RetakeConsumedInput(const StepDelta &redone);
+
+    /// The step serving an ebreak records it here; EbreakRetiredPc() reads it.
+    void NoteEbreakRetired(uint64_t pc);
+    /// The start of every step, and Undo, Redo and Reset.
+    void ClearEbreakRetired();
+    /**@brief Run() calls this after each step, outside step_mutex_. If the
+     * step retired an ebreak and the program goes on, it pauses the run like
+     * a breakpoint: pause_requested_ set, status VM_BREAKPOINT_HIT, then
+     * processorPausedAtBreakpointSignal. No lock is held while it emits, so
+     * a directly connected slot may call RequestResume() (the CLI does).
+     * @return true if it paused.
+     */
+    bool PauseIfEbreakRetired();
   signals:
     // vm state will have all the info like pc,cycles, control signals
     void processorClockedSignal(const ProcessorState &processorState);

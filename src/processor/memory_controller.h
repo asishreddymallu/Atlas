@@ -17,6 +17,16 @@
 
 namespace Atlas
 {
+/// Everything one processor step changed in the memory system: each cache's
+/// lines and counters, and main memory's bytes (known_issues 83).
+struct MemorySystemChange
+{
+    CacheChange l1;
+    CacheChange l2;
+    CacheChange instruction;
+    MainMemoryChange memory;
+};
+
 /**
  * @brief The MemoryController class is responsible for managing memory in the VM.
  */
@@ -24,6 +34,7 @@ class MemoryController : public QObject
 {
     Q_OBJECT
   private:
+    StateLock *state_lock_{nullptr};
     MainMemory memory_;       ///< The main memory object.
     Cache l2_cache_;          ///< The second level cache object for even faster memory access.
     Cache l1_cache_;          ///< The cache object for faster memory access. 
@@ -66,9 +77,38 @@ class MemoryController : public QObject
     void dumpMemory(std::vector<std::string> args);
     void getMemoryPoint(std::string address);
 
+    // Per-step recording for the processors' Undo/Redo: begin before a step,
+    // commit after it, and keep the change in the step's record. revertStep
+    // and reapplyStep restore every layer exactly, without counting as
+    // accesses. They return false, changing nothing, when a cache has been
+    // reconfigured since the step: its recorded lines belong to another
+    // geometry, and the caller falls back to writing the bytes through the
+    // cache, which keeps the architectural state right.
+    // fence.i (known_issues 162): fetch reads through the instruction cache,
+    // which is backed by L2, while stores go to L1. Write L1's dirty lines
+    // back to L2 and invalidate the instruction cache, so the next fetch
+    // sees every earlier store. Counters are kept; inside a recorded step
+    // Undo reverses it.
+    void fenceI();
+
+    void beginStep();
+    [[nodiscard]] MemorySystemChange commitStep();
+    bool revertStep(const MemorySystemChange &change);
+    bool reapplyStep(const MemorySystemChange &change);
     Cache *getL1Cache();
     Cache *getL2Cache();
     Cache *getInstructionCache();
+
+    /// The owning processor's state lock (state_lock.h), passed on to the
+    /// three caches. The memory table holds it while it reads.
+    void setStateLock(StateLock *lock)
+    {
+        state_lock_ = lock;
+        l1_cache_.setStateLock(lock);
+        l2_cache_.setStateLock(lock);
+        instruction_cache_.setStateLock(lock);
+    }
+    [[nodiscard]] StateLock *stateLock() const { return state_lock_; }
  
     // Cache* GetCache() { return &l1_cache_; }
   signals:

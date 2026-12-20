@@ -42,10 +42,60 @@ void MainMemory::write(uint64_t address, uint8_t value)
         throw std::out_of_range(std::string("Memory address out of range: ") +
                                 std::to_string(address));
     }
+    recordBeforeWrite(address);
     uint64_t block_index = getBlockIndex(address);
     uint64_t offset = getBlockOffset(address);
     ensureBlockExists(block_index);
     blocks_[block_index].data[offset] = value;
+}
+
+void MainMemory::recordBeforeWrite(uint64_t address)
+{
+    if (!recording_ || !pendingAddresses_.insert(address).second)
+    {
+        return;
+    }
+    pending_.bytes.push_back({address, read(address), 0});
+}
+
+void MainMemory::beginStep()
+{
+    abandonStep();
+    recording_ = true;
+}
+
+MainMemoryChange MainMemory::commitStep()
+{
+    for (auto &byte : pending_.bytes)
+    {
+        byte.newValue = read(byte.address);
+    }
+    MainMemoryChange change = std::move(pending_);
+    abandonStep();
+    return change;
+}
+
+void MainMemory::revertStep(const MainMemoryChange &change)
+{
+    for (const auto &byte : change.bytes)
+    {
+        write(byte.address, byte.oldValue);
+    }
+}
+
+void MainMemory::reapplyStep(const MainMemoryChange &change)
+{
+    for (const auto &byte : change.bytes)
+    {
+        write(byte.address, byte.newValue);
+    }
+}
+
+void MainMemory::abandonStep()
+{
+    recording_ = false;
+    pending_ = MainMemoryChange{};
+    pendingAddresses_.clear();
 }
 
 uint64_t MainMemory::getBlockIndex(uint64_t address) const
@@ -100,6 +150,10 @@ void MainMemory::writeLine(uint64_t address, std::span<const uint8_t> data)
     {
         throw std::out_of_range(std::string("Memory address out of range: ") +
                                 std::to_string(address));
+    }
+    for (size_t i = 0; i < data.size(); ++i)
+    {
+        recordBeforeWrite(address + i);
     }
     uint64_t block_index = getBlockIndex(address);
     uint64_t offset = getBlockOffset(address);

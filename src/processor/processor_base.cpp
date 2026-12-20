@@ -6,7 +6,6 @@
 
 #include "processor/processor_base.h"
 
-#include <QDeadlineTimer>
 #include <QThread>
 #include <QtGlobal>
 #include "common/globals.h"
@@ -24,13 +23,29 @@
 
 namespace Atlas
 {
+namespace
+{
+// The processor whose Run()/DebugRun() this thread is inside (OnRunThread).
+thread_local const ProcessorBase *t_run_loop_of = nullptr;
+} // namespace
+
 ProcessorBase::ProcessorBase()
 {
+    // The views reach the state through these, so they take the same lock
+    // the run thread steps under (known_issues 63).
+    memory_controller_.setStateLock(&state_lock_);
+    registers_.setStateLock(&state_lock_);
+}
+
+bool ProcessorBase::OnRunThread() const
+{
+    return t_run_loop_of == this;
 }
 
 void ProcessorBase::MarkRunEntered()
 {
-    QMutexLocker locker(&run_state_mutex_);
+    t_run_loop_of = this;
+    std::unique_lock<std::mutex> locker(run_state_mutex_);
     if (worker_in_run_)
         return; // BeginRun already approved this run and cleared the stop
     // Direct entry: ProcessorManager::run() (the REPL and the batch CLI),
@@ -45,21 +60,23 @@ void ProcessorBase::MarkRunEntered()
 
 void ProcessorBase::MarkRunExited()
 {
-    QMutexLocker locker(&run_state_mutex_);
+    if (t_run_loop_of == this)
+        t_run_loop_of = nullptr;
+    std::unique_lock<std::mutex> locker(run_state_mutex_);
     worker_in_run_ = false;
     run_thread_ = nullptr;
-    run_idle_condition_.wakeAll();
+    run_idle_condition_.notify_all();
 }
 
 quint64 ProcessorBase::CurrentStopEpoch()
 {
-    QMutexLocker locker(&run_state_mutex_);
+    std::unique_lock<std::mutex> locker(run_state_mutex_);
     return stop_epoch_;
 }
 
 bool ProcessorBase::BeginRun(quint64 epoch)
 {
-    QMutexLocker locker(&run_state_mutex_);
+    std::unique_lock<std::mutex> locker(run_state_mutex_);
     if (stop_in_progress_ > 0)
         return false; // a stop is in flight: it asked first
     if (epoch != stop_epoch_)
@@ -79,14 +96,15 @@ bool ProcessorBase::BeginRun(quint64 epoch)
 
 bool ProcessorBase::WaitForRunIdle(int timeout_ms)
 {
-    QDeadlineTimer deadline(timeout_ms);
-    QMutexLocker locker(&run_state_mutex_);
-    while (worker_in_run_)
+    std::unique_lock<std::mutex> locker(run_state_mutex_);
+    const auto idle = [this] { return !worker_in_run_; };
+    if (timeout_ms < 0)
     {
-        if (!run_idle_condition_.wait(&run_state_mutex_, deadline))
-            return false; // timed out; caller must NOT clear state
+        run_idle_condition_.wait(locker, idle);
+        return true;
     }
-    return true;
+    // false: timed out; caller must NOT clear state
+    return run_idle_condition_.wait_for(locker, std::chrono::milliseconds(timeout_ms), idle);
 }
 
 bool ProcessorBase::StopAndReset(int timeout_ms)
@@ -102,6 +120,44 @@ bool ProcessorBase::StopKeepingState(int timeout_ms)
 bool ProcessorBase::ProgramEnded() const
 {
     return (exit_cycle_ && cycle_s_ >= *exit_cycle_) || RanOffTheEnd();
+}
+
+std::optional<uint64_t> ProcessorBase::EbreakRetiredPc() const
+{
+    const uint64_t pc = ebreak_retired_pc_.load();
+    if (pc == UINT64_MAX)
+        return std::nullopt;
+    return pc;
+}
+
+void ProcessorBase::NoteEbreakRetired(uint64_t pc)
+{
+    ebreak_retired_pc_ = pc;
+}
+
+void ProcessorBase::ClearEbreakRetired()
+{
+    ebreak_retired_pc_ = UINT64_MAX;
+}
+
+bool ProcessorBase::PauseIfEbreakRetired()
+{
+    // An ebreak that ends the program has nothing to pause before: the run
+    // ends as it would have without it.
+    if (!EbreakRetiredPc() || ProgramEnded() || stop_requested_)
+        return false;
+    {
+        std::unique_lock<std::mutex> locker(pause_mutex_);
+        pause_requested_ = true;
+    }
+    // Like a breakpoint, the pause does not fire again for the PC it left
+    // the run at (a breakpoint on the instruction after the ebreak).
+    SuppressBreakpointAt(program_counter_);
+    output_status_ = "VM_BREAKPOINT_HIT";
+    // Every lock released: a slot connected directly runs here, on the
+    // run thread, and may resume the run (the CLI does).
+    emit processorPausedAtBreakpointSignal();
+    return true;
 }
 
 bool ProcessorBase::StopWorker(int timeout_ms, bool reset)
@@ -123,7 +179,7 @@ bool ProcessorBase::StopWorker(int timeout_ms, bool reset)
     //    it cannot slip between a waiter's predicate check and its wait.
     //    Measured, not assumed.
     {
-        QMutexLocker locker(&run_state_mutex_);
+        std::unique_lock<std::mutex> locker(run_state_mutex_);
         ++stop_epoch_;
         stop_requested_ = true;
         ++stop_in_progress_;
@@ -136,9 +192,9 @@ bool ProcessorBase::StopWorker(int timeout_ms, bool reset)
     //    - the ecall input wait on input_cv_, whose predicate now also
     //      tests stop_requested_.
     {
-        QMutexLocker locker(&pause_mutex_);
+        std::unique_lock<std::mutex> locker(pause_mutex_);
         pause_requested_ = false;
-        pause_wait_condition_.wakeAll();
+        pause_wait_condition_.notify_all();
     } // pause_mutex_ released HERE - see the lock-order note in the header
     {
         std::lock_guard<std::mutex> lock(input_mutex_);
@@ -171,7 +227,7 @@ bool ProcessorBase::StopWorker(int timeout_ms, bool reset)
     //    after the other, never nested - see the header's lock order.
     if (reset)
     {
-        QMutexLocker stepLock(&step_mutex_);
+        std::lock_guard<std::mutex> stepLock(step_mutex_);
         Reset();
     }
     EndStopInProgress();
@@ -180,7 +236,7 @@ bool ProcessorBase::StopWorker(int timeout_ms, bool reset)
 
 void ProcessorBase::EndStopInProgress()
 {
-    QMutexLocker locker(&run_state_mutex_);
+    std::unique_lock<std::mutex> locker(run_state_mutex_);
     if (stop_in_progress_ > 0)
         --stop_in_progress_;
 }
@@ -188,7 +244,7 @@ void ProcessorBase::EndStopInProgress()
 bool ProcessorBase::StopFromRunLoop()
 {
     {
-        QMutexLocker locker(&run_state_mutex_);
+        std::unique_lock<std::mutex> locker(run_state_mutex_);
         if (!worker_in_run_ || run_thread_ != QThread::currentThreadId())
             return false; // somebody else's thread: this is not our path
         // Same publish as StopAndReset, same critical section, so a run
@@ -199,9 +255,9 @@ bool ProcessorBase::StopFromRunLoop()
     // The loop may be sitting in the pause wait (a breakpoint, or a debug
     // run); wake it so it can see the flag. There is nothing to wait for
     // and nothing to reset - we ARE the loop, and it is about to exit.
-    QMutexLocker locker(&pause_mutex_);
+    std::unique_lock<std::mutex> locker(pause_mutex_);
     pause_requested_ = false;
-    pause_wait_condition_.wakeAll();
+    pause_wait_condition_.notify_all();
     return true;
 }
 
@@ -236,9 +292,9 @@ void ProcessorBase::RequestPause()
 }
 void ProcessorBase::RequestResume()
 {
-    QMutexLocker locker(&pause_mutex_);
+    std::unique_lock<std::mutex> locker(pause_mutex_);
     pause_requested_ = false;
-    pause_wait_condition_.wakeAll();
+    pause_wait_condition_.notify_all();
 }
 bool ProcessorBase::IsStopRequested() const
 {
@@ -259,7 +315,7 @@ void ProcessorBase::ClearStop()
     // does the clearing, on the same lock as the epoch check. The only
     // caller left is ProcessorManager::debugRun(), which arms the REPL's
     // manual-step mode without starting a run loop at all.
-    QMutexLocker locker(&run_state_mutex_);
+    std::unique_lock<std::mutex> locker(run_state_mutex_);
     ClearStopLocked();
 }
 
@@ -449,11 +505,18 @@ int32_t ProcessorBase::ImmGenerator(uint32_t instruction)
 
 void ProcessorBase::SetBreakpoints(const std::vector<uint64_t> &breakpoints)
 {
-    breakpoints_.clear();
+    // A line with no instruction maps to instruction 0, as operator[] gave;
+    // find() so that the program's map is not written to here.
+    std::vector<uint64_t> addresses;
     for (const auto &bp : breakpoints)
     {
-        breakpoints_.emplace_back(program_.line_number_instruction_number_mapping[bp] * 4);
+        const auto it = program_.line_number_instruction_number_mapping.find(bp);
+        const uint64_t instruction =
+            it == program_.line_number_instruction_number_mapping.end() ? 0 : it->second;
+        addresses.emplace_back(instruction * 4);
     }
+    std::lock_guard<std::mutex> lock(breakpoints_mutex_);
+    breakpoints_ = std::move(addresses);
 }
 
 void ProcessorBase::AddBreakpoint(uint64_t val, bool is_line)
@@ -474,6 +537,7 @@ void ProcessorBase::AddBreakpoint(uint64_t val, bool is_line)
             std::cerr << "Breakpoint already exists at line: " << line << std::endl;
             return;
         }
+        std::lock_guard<std::mutex> lock(breakpoints_mutex_);
         breakpoints_.emplace_back(bp);
     }
     else
@@ -489,6 +553,7 @@ void ProcessorBase::AddBreakpoint(uint64_t val, bool is_line)
             std::cerr << "Breakpoint already exists at address: " << val << std::endl;
             return;
         }
+        std::lock_guard<std::mutex> lock(breakpoints_mutex_);
         breakpoints_.emplace_back(val);
     }
 
@@ -513,6 +578,7 @@ void ProcessorBase::RemoveBreakpoint(uint64_t val, bool is_line)
             std::cerr << "No breakpoint exists at line: " << line << std::endl;
             return;
         }
+        std::lock_guard<std::mutex> lock(breakpoints_mutex_);
         breakpoints_.erase(std::remove(breakpoints_.begin(), breakpoints_.end(), bp),
                            breakpoints_.end());
     }
@@ -529,6 +595,7 @@ void ProcessorBase::RemoveBreakpoint(uint64_t val, bool is_line)
             std::cerr << "No breakpoint exists at address: " << val << std::endl;
             return;
         }
+        std::lock_guard<std::mutex> lock(breakpoints_mutex_);
         breakpoints_.erase(std::remove(breakpoints_.begin(), breakpoints_.end(), val),
                            breakpoints_.end());
     }
@@ -537,7 +604,77 @@ void ProcessorBase::RemoveBreakpoint(uint64_t val, bool is_line)
 
 bool ProcessorBase::CheckBreakpoint(uint64_t address)
 {
+    std::lock_guard<std::mutex> lock(breakpoints_mutex_);
     return std::find(breakpoints_.begin(), breakpoints_.end(), address) != breakpoints_.end();
+}
+
+bool ProcessorBase::TakeBreakpointHit(uint64_t pc)
+{
+    std::lock_guard<std::mutex> lock(breakpoints_mutex_);
+    // Moving off the PC it paused at re-arms that breakpoint. This also
+    // stops one breakpoint firing again and again during a stall.
+    if (last_breakpoint_pc_ && pc != *last_breakpoint_pc_)
+        last_breakpoint_pc_.reset();
+    if (last_breakpoint_pc_ == pc)
+        return false;
+    if (std::find(breakpoints_.begin(), breakpoints_.end(), pc) == breakpoints_.end())
+        return false;
+    last_breakpoint_pc_ = pc;
+    return true;
+}
+
+void ProcessorBase::SuppressBreakpointAt(uint64_t pc)
+{
+    std::lock_guard<std::mutex> lock(breakpoints_mutex_);
+    last_breakpoint_pc_ = pc;
+}
+
+void ProcessorBase::ClearBreakpointTracking()
+{
+    std::lock_guard<std::mutex> lock(breakpoints_mutex_);
+    last_breakpoint_pc_.reset();
+}
+
+bool ProcessorBase::ManualStepAllowed()
+{
+    {
+        std::unique_lock<std::mutex> locker(run_state_mutex_);
+        if (!worker_in_run_ || worker_parked_)
+            return true;
+        if (!pause_requested_ || stop_requested_)
+            return false; // running: a step would race it (known_issues 63)
+    }
+    // Asked to pause but not parked yet: a Debug Run starts so, and the
+    // window enables Step as it asks; Pause lands mid-step. The worker parks
+    // within a step, so wait for it rather than lose the Step. Bounded: a
+    // run that ends instead of parking just refuses it.
+    constexpr auto kWaitForPark = std::chrono::milliseconds(1000);
+    std::unique_lock<std::mutex> locker(pause_mutex_);
+    pause_wait_condition_.wait_for(locker, kWaitForPark,
+                                   [this]
+                                   { return worker_parked_ || !pause_requested_ || stop_requested_; });
+    return worker_parked_;
+}
+
+bool ProcessorBase::WaitWhilePaused()
+{
+    std::unique_lock<std::mutex> locker(pause_mutex_);
+    // Nobody can resume this caller's run: the run returns, unpaused, and
+    // the next one goes on from this PC (known_issues 167).
+    if (pause_requested_ && !stop_requested_ && return_on_pause_)
+    {
+        pause_requested_ = false;
+        return true;
+    }
+    // A while: the wait can wake spuriously.
+    while (pause_requested_ && !stop_requested_)
+    {
+        worker_parked_ = true;
+        pause_wait_condition_.notify_all(); // a step() waiting for the park
+        pause_wait_condition_.wait(locker);
+    }
+    worker_parked_ = false;
+    return stop_requested_;
 }
 
 // The system-call service every model shares (known_issues 66). Moved here
@@ -672,6 +809,9 @@ bool ProcessorBase::ServeSyscall(StepDelta &delta)
             // Read from stdin
             std::string input;
             {
+                // The wait can be long: let the UI read meanwhile, and do
+                // not hold the lock over the emit below (state_lock.h).
+                StateUnguard unguard(&state_lock_);
                 std::cout << "VM_STDIN_START" << std::endl;
                 output_status_ = "VM_STDIN_START";
                 std::unique_lock<std::mutex> lock(input_mutex_);
@@ -691,8 +831,9 @@ bool ProcessorBase::ServeSyscall(StepDelta &delta)
                 std::cout << "VM_STDIN_END" << std::endl;
 
                 input = input_queue_.front();
-                input_queue_.pop();
+                input_queue_.pop_front();
             }
+            delta.consumed_input = input;
 
             std::vector<uint8_t> old_bytes_vec(length, 0);
             std::vector<uint8_t> new_bytes_vec(length, 0);
@@ -829,8 +970,28 @@ void ProcessorBase::EmitProgramOutput(const std::string &text)
 {
     // std::cout above stays as it was: atlas-cli and the tests read it.
     // This is the window's copy (known_issues 140).
-    if (!text.empty())
-        emit programOutputSignal(QString::fromStdString(text));
+    if (text.empty())
+        return;
+    StateUnguard unguard(&state_lock_); // no emit under the state lock
+    emit programOutputSignal(QString::fromStdString(text));
+}
+
+void ProcessorBase::ReturnConsumedInput(const StepDelta &undone)
+{
+    if (!undone.consumed_input)
+        return;
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    input_queue_.push_front(*undone.consumed_input);
+}
+
+void ProcessorBase::RetakeConsumedInput(const StepDelta &redone)
+{
+    if (!redone.consumed_input)
+        return;
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    // The front is the line Undo gave back: lines pushed since go to the back.
+    if (!input_queue_.empty())
+        input_queue_.pop_front();
 }
 
 bool ProcessorBase::NextStepWaitsForInput()
@@ -883,11 +1044,15 @@ void ProcessorBase::DumpState(const std::filesystem::path &filename)
     file << "    \"stall_cycles\": " << stall_cycles_ << ",\n";
     file << "    \"branch_mispredictions\": " << branch_mispredictions_ << ",\n";
     file << "    \"breakpoints\": [";
-    for (size_t i = 1; i < breakpoints_.size(); ++i)
+    std::vector<uint64_t> breakpoints;
     {
-        program_.instruction_number_line_number_mapping[breakpoints_[i] / 4];
-        file << program_.instruction_number_line_number_mapping[breakpoints_[i] / 4];
-        if (i < breakpoints_.size() - 1)
+        std::lock_guard<std::mutex> lock(breakpoints_mutex_);
+        breakpoints = breakpoints_;
+    }
+    for (size_t i = 1; i < breakpoints.size(); ++i)
+    {
+        file << program_.instruction_number_line_number_mapping[breakpoints[i] / 4];
+        if (i < breakpoints.size() - 1)
         {
             file << ", ";
         }

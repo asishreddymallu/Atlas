@@ -137,37 +137,24 @@ void RVSSProcessor::Run()
     RunScope scope(*this); // marks the worker busy; see the header's invariant
     while (!stop_requested_ && program_counter_ < program_size_)
     {
-        if (last_breakpoint_pc_ != UINT64_MAX && program_counter_ != last_breakpoint_pc_)
-        {
-            last_breakpoint_pc_ = UINT64_MAX;
-        }
-
-        if (std::find(breakpoints_.begin(), breakpoints_.end(), program_counter_) !=
-                breakpoints_.end() &&
-            program_counter_ != last_breakpoint_pc_)
+        // A breakpoint at a new PC pauses the run; the check holds the
+        // breakpoints' lock only for the lookup (known_issues 63).
+        if (TakeBreakpointHit(program_counter_))
         {
             pause_requested_ = true;
-            last_breakpoint_pc_ = program_counter_;
             emit processorPausedAtBreakpointSignal();
         }
-        {
-            QMutexLocker locker(&pause_mutex_);
-            while (pause_requested_ && !stop_requested_)
-            {
-                pause_wait_condition_.wait(&pause_mutex_);
-            }
-            if (stop_requested_)
-            {
-                break;
-            }
-        }
+        if (WaitWhilePaused()) // a stop, or a pause that returns (167)
+            break;
         StepAndNotify();
+        // An ebreak retired in that step: pause like a breakpoint (Phase 1b).
+        PauseIfEbreakRetired();
         // handling the delay
         {
-            QMutexLocker locker(&pause_mutex_);
+            std::unique_lock<std::mutex> locker(pause_mutex_);
             if (stop_requested_ || pause_requested_)
                 continue;
-            pause_wait_condition_.wait(&pause_mutex_, step_delay_);
+            pause_wait_condition_.wait_for(locker, std::chrono::milliseconds(step_delay_));
             // we wait for step_delay_ milliseconds or until notified to wake up
         }
     }
@@ -175,7 +162,7 @@ void RVSSProcessor::Run()
     {
         emit processorClockedSignal(processor_state_);
     }
-    if (program_counter_ >= program_size_)
+    if (program_counter_ >= program_size_ && !ExitedTheProgram())
     {
         output_status_ = "VM_PROGRAM_END";
     }
@@ -199,12 +186,28 @@ void RVSSProcessor::Execute()
     uint8_t opcode = current_instruction_ & 0b1111111;
     uint8_t funct3 = (current_instruction_ >> 12) & 0b111;
 
-    // SYSTEM, funct3 0: ecall is served; ebreak retires as a no-op (known_issues 120).
+    // SYSTEM, funct3 0: ecall is served; an ebreak is recorded, so that a
+    // Run pauses after this step like a breakpoint (Phase 1b).
     if (opcode == 0b1110011 && funct3 == 0b000)
     {
         if (instruction_set::isEcall(current_instruction_))
         {
             HandleSyscall();
+        }
+        else
+        {
+            NoteEbreakRetired(program_counter_ - 4); // Fetch has moved the PC on
+        }
+        return;
+    }
+
+    // MISC-MEM: fence orders nothing on one hart (a no-op); fence.i makes
+    // earlier stores to code visible to the next fetch (known_issues 162).
+    if (opcode == 0b0001111)
+    {
+        if (instruction_set::isFenceI(current_instruction_))
+        {
+            memory_controller_.fenceI();
         }
         return;
     }
@@ -930,9 +933,10 @@ void RVSSProcessor::DebugRun()
     while (!stop_requested_ && program_counter_ < program_size_)
     {
         current_delta_.old_pc = program_counter_;
-        if (std::find(breakpoints_.begin(), breakpoints_.end(), program_counter_) ==
-            breakpoints_.end())
+        if (!CheckBreakpoint(program_counter_))
         {
+            ClearEbreakRetired();
+            memory_controller_.beginStep();
             Fetch();
             Decode();
             Execute();
@@ -944,6 +948,7 @@ void RVSSProcessor::DebugRun()
 
             current_delta_.new_pc = program_counter_;
             TraceSingleCycle(current_delta_, current_instruction_);
+            current_delta_.memory_system_change = memory_controller_.commitStep();
             // history_.push(current_delta_);
             undo_stack_.push(current_delta_);
             while (!redo_stack_.empty())
@@ -951,16 +956,8 @@ void RVSSProcessor::DebugRun()
                 redo_stack_.pop();
             }
             current_delta_ = RVSingleStageStepDelta();
-            if (program_counter_ < program_size_)
-            {
-                std::cout << "VM_STEP_COMPLETED" << std::endl;
-                output_status_ = "VM_STEP_COMPLETED";
-            }
-            else if (program_counter_ >= program_size_)
-            {
-                std::cout << "VM_LAST_INSTRUCTION_STEPPED" << std::endl;
-                output_status_ = "VM_LAST_INSTRUCTION_STEPPED";
-            }
+            SetStatusUnlessExited(program_counter_ < program_size_ ? "VM_STEP_COMPLETED"
+                                                                   : "VM_LAST_INSTRUCTION_STEPPED");
             DumpRegisters(globals::registers_dump_file_path, registers_);
             DumpState(globals::vm_state_dump_file_path);
             // update circuit UI after the debug step
@@ -969,6 +966,13 @@ void RVSSProcessor::DebugRun()
 
             //unsigned int delay_ms = vm_config::config.getRunStepDelay();
             // std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+            if (EbreakRetiredPc() && !ProgramEnded())
+            {
+                // Stops after an ebreak as before a breakpoint (Phase 1b).
+                std::cout << "VM_BREAKPOINT_HIT " << *EbreakRetiredPc() << std::endl;
+                output_status_ = "VM_BREAKPOINT_HIT";
+                break;
+            }
         }
         else
         {
@@ -979,8 +983,7 @@ void RVSSProcessor::DebugRun()
     }
     if (program_counter_ >= program_size_)
     {
-        std::cout << "VM_PROGRAM_END" << std::endl;
-        output_status_ = "VM_PROGRAM_END";
+        SetStatusUnlessExited("VM_PROGRAM_END");
     }
     DumpRegisters(globals::registers_dump_file_path, registers_);
     DumpState(globals::vm_state_dump_file_path);
@@ -989,8 +992,10 @@ void RVSSProcessor::DebugRun()
 void RVSSProcessor::Step()
 {
     current_delta_.old_pc = program_counter_;
+    ClearEbreakRetired(); // only the step that retires one is marked
     if (program_counter_ < program_size_)
     {
+        memory_controller_.beginStep();
         Fetch();
         Decode();
         Execute();
@@ -1003,6 +1008,7 @@ void RVSSProcessor::Step()
         current_delta_.new_pc = program_counter_;
 
         TraceSingleCycle(current_delta_, current_instruction_);
+        current_delta_.memory_system_change = memory_controller_.commitStep();
 
         // history_.push(current_delta_);
 
@@ -1014,21 +1020,12 @@ void RVSSProcessor::Step()
 
         current_delta_ = RVSingleStageStepDelta();
 
-        if (program_counter_ < program_size_)
-        {
-            std::cout << "VM_STEP_COMPLETED" << std::endl;
-            output_status_ = "VM_STEP_COMPLETED";
-        }
-        else if (program_counter_ >= program_size_)
-        {
-            std::cout << "VM_LAST_INSTRUCTION_STEPPED" << std::endl;
-            output_status_ = "VM_LAST_INSTRUCTION_STEPPED";
-        }
+        SetStatusUnlessExited(program_counter_ < program_size_ ? "VM_STEP_COMPLETED"
+                                                               : "VM_LAST_INSTRUCTION_STEPPED");
     }
     else if (program_counter_ >= program_size_)
     {
-        std::cout << "VM_PROGRAM_END" << std::endl;
-        output_status_ = "VM_PROGRAM_END";
+        SetStatusUnlessExited("VM_PROGRAM_END");
     }
     DumpRegisters(globals::registers_dump_file_path, registers_);
     DumpState(globals::vm_state_dump_file_path);
@@ -1037,17 +1034,24 @@ void RVSSProcessor::Step()
 
 bool RVSSProcessor::StepAndNotify()
 {
-    QMutexLocker locker(&step_mutex_);
+    std::lock_guard<std::mutex> locker(step_mutex_);
     if (program_counter_ >= program_size_)
     {
         return false;
     }
-    last_executed_pc_ = program_counter_;
-    Step();
-    SetActiveWireNames();
-    setProcessorState();
-    // Single cycle: what executed is what retired.
-    processor_state_.retiredPC = last_executed_pc_;
+    {
+        // On the run thread the step changes the state under the state lock,
+        // so the UI's reads wait for a whole cycle; it is released before
+        // the emits below (state_lock.h, known_issues 63). A manual step runs
+        // on the UI thread with the worker parked, and takes nothing.
+        StateGuard guard(OnRunThread() ? &state_lock_ : nullptr);
+        last_executed_pc_ = program_counter_;
+        Step();
+        SetActiveWireNames();
+        setProcessorState();
+        // Single cycle: what executed is what retired.
+        processor_state_.retiredPC = last_executed_pc_;
+    }
     emit processorClockedSignal(processor_state_);
     emitCircuitState();
     active_wires_.erase(active_wires_.begin() + always_active_wires_count_,
@@ -1063,7 +1067,7 @@ void RVSSProcessor::Undo()
 {
     // Mutates undo_stack_/redo_stack_ and the register file, all of which
     // a running worker is writing. Called from the UI thread.
-    QMutexLocker locker(&step_mutex_);
+    std::lock_guard<std::mutex> locker(step_mutex_);
     qInfo() << "Attempting to undo last step in rvss";
     if (undo_stack_.empty())
     {
@@ -1074,6 +1078,7 @@ void RVSSProcessor::Undo()
 
     StepDelta last = undo_stack_.top();
     undo_stack_.pop();
+    ClearEbreakRetired();
 
     for (const auto &change : last.register_changes)
     {
@@ -1100,13 +1105,20 @@ void RVSSProcessor::Undo()
         }
     }
 
-    for (const auto &change : last.memory_changes)
+    // Every layer back exactly as it was (83); through the cache only if a
+    // cache was reconfigured since the step (see RV5StageVM_Base::Undo).
+    if (!memory_controller_.revertStep(last.memory_system_change))
     {
-        for (size_t i = 0; i < change.old_bytes_vec.size(); ++i)
+        for (auto it = last.memory_changes.rbegin(); it != last.memory_changes.rend(); ++it)
         {
-            memory_controller_.writeByte(change.address + i, change.old_bytes_vec[i]);
+            for (size_t i = 0; i < it->old_bytes_vec.size(); ++i)
+            {
+                memory_controller_.writeByte(it->address + i, it->old_bytes_vec[i]);
+            }
         }
     }
+
+    ReturnConsumedInput(last);
 
     program_counter_ = last.old_pc;
     instructions_retired_--;
@@ -1132,7 +1144,7 @@ void RVSSProcessor::Undo()
 
 void RVSSProcessor::Redo()
 {
-    QMutexLocker locker(&step_mutex_);
+    std::lock_guard<std::mutex> locker(step_mutex_);
     qInfo() << "Attempting to redo last undone step in rvss";
     if (redo_stack_.empty())
     {
@@ -1142,6 +1154,7 @@ void RVSSProcessor::Redo()
 
     StepDelta next = redo_stack_.top();
     redo_stack_.pop();
+    ClearEbreakRetired();
 
     // if (!history_.can_redo()) {
     //       std::cout << "Nothing to redo.\n";
@@ -1175,13 +1188,18 @@ void RVSSProcessor::Redo()
         }
     }
 
-    for (const auto &change : next.memory_changes)
+    if (!memory_controller_.reapplyStep(next.memory_system_change))
     {
-        for (size_t i = 0; i < change.new_bytes_vec.size(); ++i)
+        for (const auto &change : next.memory_changes)
         {
-            memory_controller_.writeByte(change.address + i, change.new_bytes_vec[i]);
+            for (size_t i = 0; i < change.new_bytes_vec.size(); ++i)
+            {
+                memory_controller_.writeByte(change.address + i, change.new_bytes_vec[i]);
+            }
         }
     }
+
+    RetakeConsumedInput(next);
 
     program_counter_ = next.new_pc;
     instructions_retired_++;
@@ -1200,6 +1218,21 @@ void RVSSProcessor::Redo()
     emit processorClockedSignal(processor_state_);
 }
 
+bool RVSSProcessor::ExitedTheProgram() const
+{
+    // exit_cycle_ is the cycle count once the exit's step completes; Undo
+    // before it brings cycle_s_ back below it (the same test as ProgramEnded).
+    return exit_cycle_ && cycle_s_ >= *exit_cycle_;
+}
+
+void RVSSProcessor::SetStatusUnlessExited(const char *status)
+{
+    if (ExitedTheProgram())
+        return;
+    std::cout << status << std::endl;
+    output_status_ = status;
+}
+
 void RVSSProcessor::Reset()
 {
     program_counter_ = 0;
@@ -1208,7 +1241,8 @@ void RVSSProcessor::Reset()
     exit_cycle_.reset();
     cpi_ = 0;
     ipc_ = 0;
-    last_breakpoint_pc_ = UINT64_MAX; // Clear breakpoint tracking on reset
+    ClearBreakpointTracking();
+    ClearEbreakRetired();
     registers_.Reset();
     memory_controller_.reset();
     control_unit_.Reset();

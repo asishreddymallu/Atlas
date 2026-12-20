@@ -69,13 +69,25 @@ public:
     void loadProgram(const AssembledProgram &program);
     void loadProgram(const std::string &sourceText);
     void run();
-    void step();
+    /**@brief One manual step. Refused (false, nothing done) while a run is
+     * going and not paused, as are undo() and redo(): on the UI thread they
+     * would race the worker (known_issues 63). Also false at the end.
+     */
+    bool step();
     void debugRun();
     /**@brief Stops the worker and resets. @return false on timeout. */
     bool stop();
     /// The program ended (ran off its end and drained, or exited) and its
     /// final state is still on the processor.
     bool programEnded() const;
+    /// The source line of the ebreak the latest step retired, if it retired
+    /// one and the line is known. While a run is paused on an ebreak, this
+    /// tells the pause apart from a breakpoint's.
+    std::optional<int> ebreakLine() const;
+    /// The PC of that ebreak (ProcessorBase::EbreakRetiredPc()).
+    std::optional<uint64_t> ebreakPc() const;
+    /// The source line of the instruction at a PC, if known.
+    std::optional<int> lineOfPc(uint64_t pc) const;
     /// The next manual step would block waiting for ecall read input.
     bool nextStepWaitsForInput();
 
@@ -87,12 +99,15 @@ public:
     void requestDebugRun();
     void pause();
     void resume();
-    void undo();
-    void redo();
+    void undo(); ///< Refused while a run is going and not paused (see step())
+    void redo(); ///< Refused while a run is going and not paused (see step())
 
     void pushInput(const std::string &input);
 
     void setStepDelay(unsigned int delay);
+    /// run() returns on a pause instead of waiting for resume(); the next
+    /// run() goes on. For a caller on its own thread: the CLI REPL (167).
+    void setRunReturnsOnPause(bool on);
 
     void setBreakpoints(const std::vector<uint64_t> &breakpoints);
 
@@ -157,6 +172,7 @@ private:
     int resolveCurrentSourceLine() const;
 
     AssembledProgram m_currentProgram{};
+    bool             m_runReturnsOnPause{false}; // applied on every run()
     std::unique_ptr<ProcessorBase> m_currentProcessor{};
     ProcessorType m_currentProcessorType;
     Profiler m_profiler{};
