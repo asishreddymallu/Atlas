@@ -1723,7 +1723,18 @@ Both are offered by `instructions.json`. Test: `test/fence_test.cpp`
 
 ---
 
-## 56. `kites-cli` segfaults in batch mode on every program it processes
+## 56. FIXED by 9bb534d (workaround): `kites-cli` segfaults in batch mode on every program it processes
+
+**Re-checked in Phase 1b (`fix/runtime`): FIXED by `9bb534d`, as a
+workaround.** `atlas-cli` makes a `QApplication` on the offscreen platform
+when `QT_QPA_PLATFORM` is unset, so the circuit diagram every processor
+builds (a `QGraphicsScene`) no longer kills it. Batch mode over the
+examples crashed on none of them. The only failures were 15 timeouts,
+all from programs that never end: `cache_test_simple.asm` (**134**),
+`cache_test_2.s` and `custom_policy_lfu_read_1000.s` (**166**). It is a
+workaround because the core still builds a GUI scene, so the CLI still
+needs a GUI application object. Splitting the circuit diagram out of the
+core is Phase 2. The text below is the original finding.
 
 **Measured**, not assumed. `QT_QPA_PLATFORM=offscreen ./build/kites-cli <file>`
 over the first ten `examples/*.s`:
@@ -2645,7 +2656,35 @@ and `last_breakpoint_pc_` are read in the `Run()` loop outside
 
 ---
 
-## 63. The UI thread reads worker-owned processor state during a run
+## 63. FIXED: The UI thread reads worker-owned processor state during a run
+
+**Fixed in Phase 1b (`70348ff`).** Each processor has one state lock
+(`src/processor/state_lock.h`). The run thread holds it while a step
+changes the state (`StepAndNotify`). The UI takes it to read: the
+register, memory and cache tables, the Cache tab's lab record and live
+view resync, `ProcessorManager`'s counter getters (so the profiler's
+`vm_state_table_model` too), and `Cache::reconfigure` and
+`loadCustomPolicyScript`. Breakpoints are under their own mutex, and the
+run loop tests them through `TakeBreakpointHit`, so the optional is
+never read between a test and its use. `ProcessorManager::step()`,
+`undo()` and `redo()` are refused while a run is going and not paused, as
+the window already disabled them.
+
+The rules (in `state_lock.h`): the run thread lets go of the lock before
+it emits a signal or waits for input. The one exception is
+`CacheLiveObserver`'s directly connected access handler, which takes only
+its own mutex. Taking the lock twice on one thread aborts with a message,
+so a slot that would deadlock is caught the first time it runs.
+
+Tests (`test/state_race_test.cpp`, all five models): UI reads during a
+run (`UiReadsDuringARun`); `step()` refused during a run and allowed
+while paused; no signal emitted with the lock held (a mutation that
+emitted program output under it fails this on every model); the double
+take aborts. Under ThreadSanitizer (`-DATLAS_TSAN=ON`, `docs/TESTING.md`)
+the reads gave 42 reports before the fix and none after. The run-control
+mutexes became `std::mutex` / `std::condition_variable`, because
+ThreadSanitizer cannot see `QWaitCondition` release its mutex inside Qt.
+The text below is the original finding.
 
 Issue 62 fixed the *writes*: `Reset`, `Undo` and `Redo` from the UI
 thread can no longer land while the worker is inside `Run()`. The
@@ -2760,7 +2799,12 @@ stage. Until then, launch directory is part of the app's configuration.
 
 ---
 
-## 65. `kites-cli` segfaults before the REPL prompt, at `995d7ea` and at HEAD
+## 65. FIXED by 9bb534d (workaround): `kites-cli` segfaults before the REPL prompt, at `995d7ea` and at HEAD
+
+**Re-checked in Phase 1b (`fix/runtime`): FIXED by `9bb534d`, as a
+workaround** (see **56**). `atlas-cli` with no argument prints its prompt
+and runs `load`, `run` and `info` (`CliSmoke.TheReplLoadsAndRunsOnAPipeline`).
+The text below is the original finding.
 
 Issue 56 recorded the CLI dying in **batch** mode on every program it
 processes. It dies in **interactive** mode too, and earlier: with no
@@ -4195,7 +4239,19 @@ models, so the comparison is live.
 
 ---
 
-## 83. The cache's own undo history is never called, so Undo doubles the counters
+## 83. FIXED: The cache's own undo history is never called, so Undo doubles the counters
+
+**Fixed in Phase 1b (`b2f7d26`).** Every layer records what a step
+changed: each cache returns a `CacheChange` (lines, counters, its
+geometry generation), main memory a `MainMemoryChange` (the first change
+to each byte), and the processor keeps both in its own step record
+(`StepDelta::memory_system_change`). Undo and Redo restore them directly,
+without counting as accesses. The old 100-entry `UndoBuffer` is gone.
+Exception: Undo past a cache reconfigure, see **163**. Tests:
+`test/cache_undo_test.cpp` (step k / undo j / step j and redo j equal an
+uninterrupted run in registers, memory, raw main memory, and L1, L2 and
+I$ counters and lines, on all five models; 20 cases failed before) and
+`test/memory_history_test.cpp`. The text below is the original finding.
 
 `Cache` has a per-step undo history — `beginStep`, `commitStep`,
 `undoStep`, `redoStep` (`src/processor/cache/cache.cpp:329, 339, 358,
@@ -5757,7 +5813,15 @@ that test is sensitive.
 
 ---
 
-## 112. Undoing an ecall read does not give the input back, so stepping it again hangs
+## 112. FIXED: Undoing an ecall read does not give the input back, so stepping it again hangs
+
+**Fixed in Phase 1b (`09c0425`).** `StepDelta` carries the line a read
+consumed. Undo puts it back at the front of the input queue
+(`ReturnConsumedInput`), and Redo takes it again (`RetakeConsumedInput`).
+The 10 step/undo/step cases in `test/ecall_undo_test.cpp` that hung
+before now pass on all five models, plus
+`StepKUndoJRedoJThenRunToTheEndMatchesAnUninterruptedRun`. The text below
+is the original finding.
 
 `ServeSyscall`'s read pops the line it consumed from `input_queue_`
 (`processor_base.cpp:656`). Neither undo record has a slot for it:
@@ -5950,7 +6014,17 @@ Recorded (E5); the harness is out of tree.
 
 ---
 
-## 119. A CSR instruction is not a producer to the hazard unit
+## 119. BY DESIGN: A CSR instruction is not a producer to the hazard unit
+
+**Decided in Phase 1b (`a86c3d9`): by design.** The pipelines serve a CSR
+instruction at writeback, write rd there, and flush and refetch
+everything younger, so no reader of rd is in flight when it is written.
+A `reg_write` for SYSTEM would add stalls and forwarding for readers the
+flush discards anyway. Proven by
+`CsrCounterValues.ACsrResultReachesTheInstructionsRightAfterIt` on all
+five models with no padding (`csrr x5, instret; addi x6, x5, 1`, and
+readers at distance 2, as both operands, as store data and as a branch
+operand). The text below is the original question.
 
 **Asked, not decided (E6).** The control unit sets no `reg_write` for SYSTEM (`rv5s_control_unit.cpp`, no `0b1110011` case). So `producerWritesGpr` returns false for `csrrw`/`csrrs`/`csrrc` and their `i` forms, although each writes rd in the integer file.
 
@@ -5976,6 +6050,10 @@ In `405ab74` (Phase 1a): `ebreak` encodes through the I3 table with
 funct12 = 1, giving `0x00100073`. Decided: it retires as a no-op on every
 model (the syscall path serves only imm == 0, and the pipelines do not
 flush for it). Pausing the run like a breakpoint is Phase 1b.
+Done in Phase 1b (`0199a38`): a Run pauses after an `ebreak` retires, as
+at a breakpoint, and the status bar says `Paused at ebreak (line N)`; the
+pipelines serve it at writeback and flush like `ecall`. `atlas-cli` prints
+the stop and goes on (`docs/CLI.md`). Tests: `test/ebreak_test.cpp`.
 `hazard_tables_test.cpp` now uses the assembled word. Test:
 `test/ebreak_test.cpp` (13).
 
@@ -6607,9 +6685,15 @@ multiply by 100 if it adds a "%".
 
 ---
 
-## 161. rvss overwrites `VM_EXIT` after an exit ecall
+## 161. FIXED: rvss overwrites `VM_EXIT` after an exit ecall
 
-**Open, for Phase 1b (`fix/runtime`).** An `ecall` with a7 = 10 sets
+**Fixed in Phase 1b (`3940870`).** rvss sets its end-of-step statuses
+through `SetStatusUnlessExited()`, which leaves `VM_EXIT` alone once the
+exit has ended the program. Tests: `EcallSyscall.ExitLeavesTheStatusAtVmExitAfterARun`
+and three more in `test/ecall_syscall_test.cpp`, all five models (the 4
+rvss cases failed before). The text below is the original finding.
+
+**Was open, for Phase 1b.** An `ecall` with a7 = 10 sets
 `output_status_ = "VM_EXIT"` and `exit_cycle_` in `ServeSyscall`
 (`processor_base.cpp:652`, `:660`). The exit itself works on rvss: the
 program stops and the instruction after the ecall never runs.
@@ -6636,9 +6720,22 @@ served as an exit (`exit_cycle_` set during the step).
 
 ---
 
-## 162. `fence.i` does not make stores to code visible
+## 162. FIXED: `fence.i` does not make stores to code visible
 
-**Open, for Phase 1b (`fix/runtime`).** Since Phase 1a `fence.i` (and its
+**Fixed in Phase 1b (`575ecc6`), on all five models.** `fence.i` writes
+back the L1 data cache's dirty lines (counted as write-backs; the lines
+stay valid and clean), and invalidates the whole instruction cache
+without counting evictions. On the pipelines it is served at writeback
+like a CSR instruction: IF/ID, ID/EX and EX/MEM are flushed and fetch
+restarts at pc + 4 (`RedirectKind::FenceI` in the trace). The line
+changes go through the step record of **83**, so Undo puts the caches
+back exactly. The `FenceI_CurrentLimitation_*` tests are flipped to
+`FenceRuns.FenceI_StoreBeforeTheTargetIsFetched` and
+`..._StoreAfterTheTargetWasFetched` (x10 = 2 everywhere). Further tests
+in `test/fence_test.cpp` cover the write-back, the `fence_i` spelling,
+cost, the trace and Undo. The text below is the original finding.
+
+**Was open, for Phase 1b.** Since Phase 1a `fence.i` (and its
 spelling `fence_i`) assembles to `0x0000100F` and retires as a no-op on
 every model. Zifencei requires that after `fence.i` the hart fetches the
 instructions that earlier stores wrote. Atlas does not, for two reasons:
@@ -6685,3 +6782,70 @@ flips both to 2 on every model.
 `instruction_docs.json` carries a caveat on `fence.i` and `fence_i` that
 cites this entry.
 
+---
+
+## 163. Undo past a cache reconfigure is exact for the program, not for the cache counters
+
+**Open, accepted for now.** Undo rewinds the caches from each step's
+`CacheChange` (**83**). A change recorded before a cache was reconfigured
+belongs to the old geometry, so `Cache::revertStep` refuses it
+(`MemorySystemStepChange.RefusedAfterAnyCacheIsReconfigured`). Undo then
+falls back to the old byte path: it writes the old bytes back through
+the cache. Registers, memory as the program reads it and the PC come
+back exactly (`CacheUndo.UndoAfterAReconfigureKeepsTheArchitecturalState`),
+but the reconfigured cache's hit, miss, write-back and eviction counts
+and its lines are not the ones an uninterrupted run would have: the
+fallback's writes count as accesses. A reconfigure already resets the
+counters, so this only shows if you reconfigure, step, and undo past the
+reconfigure.
+
+---
+
+## 164. Undo does not rewind a custom policy's script state or the live view's last access
+
+**Open, minor.** Undo restores every cache line (valid, dirty, tag, the
+LRU timestamp and FIFO insert time) and the counters (**83**). Two things
+are not in a step's record:
+- A custom (Lua) replacement policy's own variables, if its script keeps
+  any. After Undo the script still remembers the undone accesses. The
+  built-in LRU and FIFO keep their state in the lines, so they are exact.
+- `Cache::m_lastAccess`, the passive record the Cache tab's live view
+  reads. It names the last access made, until the next one, even after
+  that access was undone. It changes no counter or line.
+
+---
+
+## 165. On a pipeline, a breakpoint after a flushing instruction pauses twice
+
+**Open, for a later phase.** The pipelines test breakpoints at **fetch**.
+An instruction that flushes the younger stages (`ebreak`, `ecall`, a CSR
+instruction, `fence.i`, a taken branch) discards instructions already
+fetched, and they are fetched again. A breakpoint on one of those
+discarded instructions pauses on the discarded fetch and again on the
+refetch. rvss pauses once. Pinned by
+`EbreakRuns.ABreakpointWhereTheEbreakLeftTheRunDoesNotPauseAgain` and
+`EbreakRuns.ABreakpointElsewhereStillPausesToo` (model-aware). Fix idea:
+pause when the instruction reaches ID (or retires), not at fetch.
+
+---
+
+## 166. `cache_test_2.s` and `custom_policy_lfu_read_1000.s` never end
+
+**Open, for Phase 1c (`fix/tests`).** Found in the Phase 1b re-check of
+**56**: both examples end in an intended infinite loop, so a batch
+`atlas-cli` run of them only stops at its timeout. Like
+`cache_test_simple.asm` (**134**), they should end with an exit `ecall`,
+or say in a comment that they loop on purpose.
+
+---
+
+## 167. In the `atlas-cli` REPL, `run` never returns after a breakpoint
+
+**Open, found in Phase 1b.** The REPL's `run` calls
+`ProcessorManager::run()` on the REPL's own thread. At a breakpoint the
+run pauses and waits to be resumed, but nothing can resume it: the REPL
+is blocked inside `run`. Measured on `fix/runtime`, rvss: `load`,
+`add_breakpoint 2`, `run` prints `paused at breakpoint, PC=0x4` and then
+hangs until killed. An `ebreak` does not hang, because the CLI goes on
+past it (`ContinuePastEbreaks`). Fix idea: print the breakpoint and return
+to the prompt, so that `run` or `step` continues from there.
