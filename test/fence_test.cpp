@@ -17,6 +17,7 @@
 #include <string>
 
 #include "assembler/assembler.h"
+#include "common/instructions.h"
 #include "processor/rv5s/rv5s_processor_h_f.h"
 #include "processor/rv5s/rv5s_processor_h_nf.h"
 #include "processor/rv5s/rv5s_processor_nh_f.h"
@@ -143,4 +144,13 @@ TYPED_TEST(FenceRuns, FencesRetireAsNoOps)
     EXPECT_EQ(vm->registers_.ReadGpr(6), 3u);
     EXPECT_EQ(vm->registers_.ReadGpr(8), 1u); // ran once, so nothing was refetched twice
     EXPECT_EQ(vm->registers_.ReadGpr(0), 0u);
+}
+
+// The processor view labels each stage cell with disassemble(); fence and
+// fence.i must not show as unknown(0x...) now that they reach the models.
+TEST(Fence, DisassemblesToItsMnemonic)
+{
+    EXPECT_EQ(Atlas::instruction_set::disassemble(onlyWord("fence")), "fence");
+    EXPECT_EQ(Atlas::instruction_set::disassemble(onlyWord("fence.i")), "fence.i");
+    EXPECT_EQ(Atlas::instruction_set::disassemble(onlyWord("fence_i")), "fence.i");
 }

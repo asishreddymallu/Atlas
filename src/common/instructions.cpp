@@ -1745,6 +1745,13 @@ std::string disassemble(uint32_t instruction)
     case 0b1100111:
         return "jalr " + xr(rd) + ", " + std::to_string(immI()) + "(" + xr(rs1) + ")";
 
+    case 0b0001111: // MISC-MEM: fence (funct3 0), fence.i (funct3 1)
+        if (funct3 == 0)
+            return "fence";
+        if (funct3 == 1)
+            return "fence.i";
+        break;
+
     case 0b1110011:
     { // ecall/ebreak/CSR
         if (funct3 == 0)
