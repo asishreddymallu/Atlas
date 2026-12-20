@@ -73,11 +73,15 @@ Cache::Cache(MemoryDevice &memory, size_t setCount, size_t lineSize, size_t wayC
 
 void Cache::reconfigure(CacheConfig newConfig)
 {
-    flush(); // write back all dirty lines to memory and invalidate cache before reconfiguring
-    m_writePolicy       = newConfig.writePolicy;
-    m_allocationPolicy  = newConfig.allocationPolicy;
-    m_ReplacementPolicy = createPolicy(newConfig.replacementPolicy, m_customPolicyScriptPath);
-    setupCache(newConfig.lineCount, newConfig.lineSizeInBytes, newConfig.wayCount);
+    {
+        // The UI calls this; a Run may be stepping the same cache.
+        StateGuard guard(m_stateLock);
+        flush(); // write back all dirty lines to memory and invalidate cache before reconfiguring
+        m_writePolicy       = newConfig.writePolicy;
+        m_allocationPolicy  = newConfig.allocationPolicy;
+        m_ReplacementPolicy = createPolicy(newConfig.replacementPolicy, m_customPolicyScriptPath);
+        setupCache(newConfig.lineCount, newConfig.lineSizeInBytes, newConfig.wayCount);
+    }
     emit cacheReconfiguredSignal(newConfig);
 }
 
@@ -762,24 +766,32 @@ void Cache::updateStats()
 
 void Cache::loadCustomPolicyScript(const std::string &path)
 {
-    m_customPolicyScriptPath = path;
-    ReplacementPolicy old_replacement_policy = m_ReplacementPolicy->type();
-    std::string old_script_path;
-    if (old_replacement_policy == ReplacementPolicy::Custom)
+    bool loaded = false;
+    std::string message;
     {
-        old_script_path = dynamic_cast<CustomReplacementPolicy*>(m_ReplacementPolicy.get())->getScriptPath();
+        // The UI calls this; a Run may be stepping the same cache.
+        StateGuard guard(m_stateLock);
+        m_customPolicyScriptPath = path;
+        ReplacementPolicy old_replacement_policy = m_ReplacementPolicy->type();
+        std::string old_script_path;
+        if (old_replacement_policy == ReplacementPolicy::Custom)
+        {
+            old_script_path = dynamic_cast<CustomReplacementPolicy*>(m_ReplacementPolicy.get())->getScriptPath();
+        }
+        try
+        {
+            m_ReplacementPolicy = createPolicy(ReplacementPolicy::Custom, m_customPolicyScriptPath);
+            loaded  = true;
+            message = m_customPolicyScriptPath;
+        }
+        catch (const std::exception &e)
+        {
+            message             = e.what();
+            m_ReplacementPolicy = createPolicy(old_replacement_policy,
+                                    old_script_path); // revert to old policy on failure
+        }
     }
-    try
-    {
-        m_ReplacementPolicy = createPolicy(ReplacementPolicy::Custom, m_customPolicyScriptPath);
-        emit customPolicyScriptLoadedSignal(true, m_customPolicyScriptPath);
-    }
-    catch (const std::exception &e)
-    {
-        emit customPolicyScriptLoadedSignal(false, e.what());
-        m_ReplacementPolicy = createPolicy(old_replacement_policy,
-                                old_script_path); // revert to old policy on failure
-    }
+    emit customPolicyScriptLoadedSignal(loaded, message);
 }
 
 // Statistics

@@ -65,6 +65,9 @@ QVariant RegisterModel::data(const QModelIndex &index, int role) const
 {
     if (!m_currentRegisterFile)
         return QVariant{};
+    // A Run may be writing these registers on the worker thread. Unless
+    // held: a run on this thread can reach here from inside its step.
+    StateGuardUnlessHeld guard(m_currentRegisterFile->stateLock());
 
     if (role == Qt::TextAlignmentRole)
     {

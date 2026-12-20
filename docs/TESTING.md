@@ -69,6 +69,33 @@ Set via `-D<OPTION>=ON|OFF` at configure time, or in `CMakePresets.json`:
 | `DISABLE_GUI`        | `ON`    | Disable GUI components during tests               |
 | `VM_DEBUG_PRINTS`     | `OFF`   | Enable debug prints in the VM during tests        |
 | `ENABLE_COVERAGE`     | `OFF`   | Build the `atlas_test_cov` target and `coverage` target |
+| `ATLAS_TSAN`          | `OFF`   | Build with ThreadSanitizer (`-fsanitize=thread`); see below |
+
+## Race detector (ThreadSanitizer)
+
+A Run steps the processor on a worker thread while the window reads registers, memory,
+caches and counters on the UI thread (known_issues 63). Those reads take the processor's
+state guard (`src/processor/state_lock.h`). The `StateRace` tests do what the window does
+during a Run, for a fixed time; in an ordinary build a race rarely shows, so they are
+evidence under ThreadSanitizer. `ATLAS_TSAN` adds only a compiler and linker flag, no
+library. Use a separate tree, and build only the test binary:
+
+```sh
+cmake -S . -B build-tsan -G Ninja -DENABLE_TESTS=ON -DATLAS_TSAN=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build-tsan --target atlas_test -j 4
+ctest --test-dir build-tsan -R 'StateRace|StateLock' --output-on-failure
+```
+
+A report fails the test: ThreadSanitizer exits with status 66 when it found a race. To read
+the reports in full, run the binary from `test/` (the working directory the tests need):
+
+```sh
+cd test && ../build-tsan/test/atlas_test --gtest_filter='*StateRace*'
+```
+
+Before the fix, `UiReadsDuringARun` produced 42 reports on three models (register reads,
+the memory map, the PC and the counters); after it, none. A TSan build is several times
+slower and needs more memory: build it with few jobs, and not while the suite runs.
 
 ## Notes
 

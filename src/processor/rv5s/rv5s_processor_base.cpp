@@ -13,42 +13,26 @@ void RV5StageVM_Base::Run()
     RunScope scope(*this);
     while (!stop_requested_ && (program_counter_ < program_size_ || !is_pipeline_drained()))
     {
-        if (last_breakpoint_pc_ && program_counter_ != *last_breakpoint_pc_)
-        {
-            last_breakpoint_pc_.reset();
-        }
-
-        // if we hit a break point (and it's a new PC), we pause execution
-        // This prevents firing the same breakpoint multiple times during stalls
-        if (std::find(breakpoints_.begin(), breakpoints_.end(), program_counter_) !=
-                breakpoints_.end() && program_counter_ != last_breakpoint_pc_)
+        // A breakpoint at a new PC pauses the run; the check holds the
+        // breakpoints' lock only for the lookup (known_issues 63).
+        if (TakeBreakpointHit(program_counter_))
         {
             pause_requested_ = true;
-            last_breakpoint_pc_ = program_counter_;
             emit processorPausedAtBreakpointSignal();
         }
 
-        {
-            QMutexLocker locker(&pause_mutex_);
-            // using while because thie wait can be interrupted by spurious wakeups
-            while (pause_requested_ && !stop_requested_)
-            {
-                pause_wait_condition_.wait(&pause_mutex_);
-            }
-
-            if (stop_requested_) // if we were requested to stop while paused
-                break;
-        }
+        if (WaitWhilePaused()) // a stop ended the pause
+            break;
         StepAndNotify();
         // An ebreak retired in that step: pause like a breakpoint (Phase 1b).
         PauseIfEbreakRetired();
 
         // handling the delay
         {
-            QMutexLocker locker(&pause_mutex_);
+            std::unique_lock<std::mutex> locker(pause_mutex_);
             if (stop_requested_ || pause_requested_)
                 continue;
-            pause_wait_condition_.wait(&pause_mutex_, step_delay_);
+            pause_wait_condition_.wait_for(locker, std::chrono::milliseconds(step_delay_));
             // we wait for step_delay_ milliseconds or until notified to wake up
         }
     }
@@ -63,7 +47,7 @@ void RV5StageVM_Base::Run()
 
 bool RV5StageVM_Base::StepAndNotify()
 {
-    QMutexLocker locker(&step_mutex_);
+    std::lock_guard<std::mutex> locker(step_mutex_);
     if (program_counter_ >= program_size_ && is_pipeline_drained())
     {
         return false;
@@ -73,16 +57,23 @@ bool RV5StageVM_Base::StepAndNotify()
     // The instruction in MEM/WB is the one pipeline_writeback() retires in
     // this Step() (it counts every non-bubble there, :670-676).
     const uint64_t retiring = mem_wb_reg_.pc;
-    Step();
-    SetActiveWireNames();
-    cpi_ = instructions_retired_
-               ? static_cast<float>(cycle_s_) / static_cast<float>(instructions_retired_)
-               : 0.0f;
-    ipc_ = cycle_s_ ? static_cast<float>(instructions_retired_) / static_cast<float>(cycle_s_)
-                    : 0.0f;
+    {
+        // On the run thread the step changes the state under the state lock,
+        // so the UI's reads wait for a whole cycle; it is released before
+        // the emits below (state_lock.h, known_issues 63). A manual step runs
+        // on the UI thread with the worker parked, and takes nothing.
+        StateGuard guard(OnRunThread() ? &state_lock_ : nullptr);
+        Step();
+        SetActiveWireNames();
+        cpi_ = instructions_retired_
+                   ? static_cast<float>(cycle_s_) / static_cast<float>(instructions_retired_)
+                   : 0.0f;
+        ipc_ = cycle_s_ ? static_cast<float>(instructions_retired_) / static_cast<float>(cycle_s_)
+                        : 0.0f;
 
-    setProcessorState();
-    processor_state_.retiredPC = retiring;
+        setProcessorState();
+        processor_state_.retiredPC = retiring;
+    }
     emitCircuitState();
     emit processorClockedSignal(processor_state_);
     // An exit service reached by this manual step ends the program here,
@@ -129,7 +120,7 @@ void RV5StageVM_Base::Reset()
     cpi_                   = 0;
     ipc_                   = 0;
     pc_redirected_        = false;
-    last_breakpoint_pc_.reset(); // Clear breakpoint tracking on reset
+    ClearBreakpointTracking();
     ClearEbreakRetired();
 
     registers_.Reset();
@@ -1139,7 +1130,7 @@ bool RV5StageVM_Base::is_pipeline_drained() const
 
 void RV5StageVM_Base::Undo()
 {
-    QMutexLocker locker(&step_mutex_);
+    std::lock_guard<std::mutex> locker(step_mutex_);
     if (undo_stack_.empty())
     {
         return;
@@ -1225,7 +1216,7 @@ void RV5StageVM_Base::Undo()
 
 void RV5StageVM_Base::Redo()
 {
-    QMutexLocker locker(&step_mutex_);
+    std::lock_guard<std::mutex> locker(step_mutex_);
     if (redo_stack_.empty())
     {
         return;

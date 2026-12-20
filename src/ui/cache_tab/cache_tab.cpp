@@ -371,6 +371,7 @@ LabRecordInput CacheTab::labRecordInput() const
     in.completed           = run.completed;
     if (const QString preset = activeLabPreset(); !preset.isEmpty())
         in.preset = preset.toStdString();
+    StateGuard guard(m_memoryController->stateLock()); // a Run may still be stepping
     in.caches = {captureLabRecordCache("instruction", *m_memoryController->getInstructionCache()),
                  captureLabRecordCache("l1", *m_memoryController->getL1Cache()),
                  captureLabRecordCache("l2", *m_memoryController->getL2Cache())};

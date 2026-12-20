@@ -172,6 +172,9 @@ QVariant MemoryModel::data(const QModelIndex &index, int role) const
         else
             return QVariant();
     }
+    // A Run may be writing this memory on the worker thread. Unless held:
+    // a run on this thread can reach here from inside its step.
+    StateGuardUnlessHeld guard(m_memoryController->stateLock());
 
     if (role == Qt::TextAlignmentRole)
     {

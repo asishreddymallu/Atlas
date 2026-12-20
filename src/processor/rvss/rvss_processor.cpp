@@ -137,39 +137,24 @@ void RVSSProcessor::Run()
     RunScope scope(*this); // marks the worker busy; see the header's invariant
     while (!stop_requested_ && program_counter_ < program_size_)
     {
-        if (last_breakpoint_pc_ != UINT64_MAX && program_counter_ != last_breakpoint_pc_)
-        {
-            last_breakpoint_pc_ = UINT64_MAX;
-        }
-
-        if (std::find(breakpoints_.begin(), breakpoints_.end(), program_counter_) !=
-                breakpoints_.end() &&
-            program_counter_ != last_breakpoint_pc_)
+        // A breakpoint at a new PC pauses the run; the check holds the
+        // breakpoints' lock only for the lookup (known_issues 63).
+        if (TakeBreakpointHit(program_counter_))
         {
             pause_requested_ = true;
-            last_breakpoint_pc_ = program_counter_;
             emit processorPausedAtBreakpointSignal();
         }
-        {
-            QMutexLocker locker(&pause_mutex_);
-            while (pause_requested_ && !stop_requested_)
-            {
-                pause_wait_condition_.wait(&pause_mutex_);
-            }
-            if (stop_requested_)
-            {
-                break;
-            }
-        }
+        if (WaitWhilePaused()) // a stop ended the pause
+            break;
         StepAndNotify();
         // An ebreak retired in that step: pause like a breakpoint (Phase 1b).
         PauseIfEbreakRetired();
         // handling the delay
         {
-            QMutexLocker locker(&pause_mutex_);
+            std::unique_lock<std::mutex> locker(pause_mutex_);
             if (stop_requested_ || pause_requested_)
                 continue;
-            pause_wait_condition_.wait(&pause_mutex_, step_delay_);
+            pause_wait_condition_.wait_for(locker, std::chrono::milliseconds(step_delay_));
             // we wait for step_delay_ milliseconds or until notified to wake up
         }
     }
@@ -948,8 +933,7 @@ void RVSSProcessor::DebugRun()
     while (!stop_requested_ && program_counter_ < program_size_)
     {
         current_delta_.old_pc = program_counter_;
-        if (std::find(breakpoints_.begin(), breakpoints_.end(), program_counter_) ==
-            breakpoints_.end())
+        if (!CheckBreakpoint(program_counter_))
         {
             ClearEbreakRetired();
             memory_controller_.beginStep();
@@ -1050,17 +1034,24 @@ void RVSSProcessor::Step()
 
 bool RVSSProcessor::StepAndNotify()
 {
-    QMutexLocker locker(&step_mutex_);
+    std::lock_guard<std::mutex> locker(step_mutex_);
     if (program_counter_ >= program_size_)
     {
         return false;
     }
-    last_executed_pc_ = program_counter_;
-    Step();
-    SetActiveWireNames();
-    setProcessorState();
-    // Single cycle: what executed is what retired.
-    processor_state_.retiredPC = last_executed_pc_;
+    {
+        // On the run thread the step changes the state under the state lock,
+        // so the UI's reads wait for a whole cycle; it is released before
+        // the emits below (state_lock.h, known_issues 63). A manual step runs
+        // on the UI thread with the worker parked, and takes nothing.
+        StateGuard guard(OnRunThread() ? &state_lock_ : nullptr);
+        last_executed_pc_ = program_counter_;
+        Step();
+        SetActiveWireNames();
+        setProcessorState();
+        // Single cycle: what executed is what retired.
+        processor_state_.retiredPC = last_executed_pc_;
+    }
     emit processorClockedSignal(processor_state_);
     emitCircuitState();
     active_wires_.erase(active_wires_.begin() + always_active_wires_count_,
@@ -1076,7 +1067,7 @@ void RVSSProcessor::Undo()
 {
     // Mutates undo_stack_/redo_stack_ and the register file, all of which
     // a running worker is writing. Called from the UI thread.
-    QMutexLocker locker(&step_mutex_);
+    std::lock_guard<std::mutex> locker(step_mutex_);
     qInfo() << "Attempting to undo last step in rvss";
     if (undo_stack_.empty())
     {
@@ -1153,7 +1144,7 @@ void RVSSProcessor::Undo()
 
 void RVSSProcessor::Redo()
 {
-    QMutexLocker locker(&step_mutex_);
+    std::lock_guard<std::mutex> locker(step_mutex_);
     qInfo() << "Attempting to redo last undone step in rvss";
     if (redo_stack_.empty())
     {
@@ -1250,7 +1241,7 @@ void RVSSProcessor::Reset()
     exit_cycle_.reset();
     cpi_ = 0;
     ipc_ = 0;
-    last_breakpoint_pc_ = UINT64_MAX; // Clear breakpoint tracking on reset
+    ClearBreakpointTracking();
     ClearEbreakRetired();
     registers_.Reset();
     memory_controller_.reset();

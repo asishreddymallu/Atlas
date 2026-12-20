@@ -12,6 +12,7 @@
 #include "policies/cache_replacement_policy.h"
 #include "policies/custom_policy.h"
 #include "processor/main_memory.h"
+#include "processor/state_lock.h"
 #include <QObject>
 #include "processor/memory_device.h"
 
@@ -181,6 +182,12 @@ public:
     // Changes whenever the geometry is (re)set.
     [[nodiscard]] uint64_t getGeneration() const;
 
+    /// The owning processor's state lock (state_lock.h); the cache tables
+    /// and the cache tab hold it while they read or reconfigure. Null for a
+    /// cache of its own.
+    void setStateLock(StateLock *lock) { m_stateLock = lock; }
+    [[nodiscard]] StateLock *stateLock() const { return m_stateLock; }
+
     // Statistics
     [[nodiscard]]size_t getHitCount()  const;
     [[nodiscard]]size_t getMissCount() const;
@@ -213,6 +220,7 @@ public slots:
     void loadCustomPolicyScript(const std::string &path);
 
 private:
+    StateLock *m_stateLock{nullptr};
     std::span<const uint8_t> readLine(uint64_t address, size_t lineSize) override;
     void writeLine(uint64_t address, std::span<const uint8_t> data) override;
     // Cache Operations Helper Functions

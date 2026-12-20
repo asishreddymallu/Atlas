@@ -69,7 +69,11 @@ public:
     void loadProgram(const AssembledProgram &program);
     void loadProgram(const std::string &sourceText);
     void run();
-    void step();
+    /**@brief One manual step. Refused (false, nothing done) while a run is
+     * going and not paused, as are undo() and redo(): on the UI thread they
+     * would race the worker (known_issues 63). Also false at the end.
+     */
+    bool step();
     void debugRun();
     /**@brief Stops the worker and resets. @return false on timeout. */
     bool stop();
@@ -93,8 +97,8 @@ public:
     void requestDebugRun();
     void pause();
     void resume();
-    void undo();
-    void redo();
+    void undo(); ///< Refused while a run is going and not paused (see step())
+    void redo(); ///< Refused while a run is going and not paused (see step())
 
     void pushInput(const std::string &input);
 

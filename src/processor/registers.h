@@ -7,6 +7,8 @@
 #ifndef REGISTERS_H
 #define REGISTERS_H
 
+#include "processor/state_lock.h"
+
 #include <QObject>
 #include <array>
 #include <string>
@@ -23,6 +25,7 @@ class RegisterFile : public QObject
 {
     Q_OBJECT
   private:
+    StateLock *state_lock_{nullptr};
     static constexpr size_t NUM_GPR = 32; ///< Number of General-Purpose Registers (GPR).
     static constexpr size_t NUM_FPR = 32; ///< Number of Floating-Point Registers (FPR).
 
@@ -48,6 +51,11 @@ class RegisterFile : public QObject
 
     explicit RegisterFile(QObject *parent = nullptr);
     virtual ~RegisterFile() = default;
+
+    /// The owning processor's state lock (state_lock.h); the register table
+    /// holds it while it reads. Null for a register file of its own.
+    void setStateLock(StateLock *lock) { state_lock_ = lock; }
+    [[nodiscard]] StateLock *stateLock() const { return state_lock_; }
 
     void Reset();
 

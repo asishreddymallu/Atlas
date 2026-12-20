@@ -34,6 +34,7 @@ class MemoryController : public QObject
 {
     Q_OBJECT
   private:
+    StateLock *state_lock_{nullptr};
     MainMemory memory_;       ///< The main memory object.
     Cache l2_cache_;          ///< The second level cache object for even faster memory access.
     Cache l1_cache_;          ///< The cache object for faster memory access. 
@@ -97,6 +98,17 @@ class MemoryController : public QObject
     Cache *getL1Cache();
     Cache *getL2Cache();
     Cache *getInstructionCache();
+
+    /// The owning processor's state lock (state_lock.h), passed on to the
+    /// three caches. The memory table holds it while it reads.
+    void setStateLock(StateLock *lock)
+    {
+        state_lock_ = lock;
+        l1_cache_.setStateLock(lock);
+        l2_cache_.setStateLock(lock);
+        instruction_cache_.setStateLock(lock);
+    }
+    [[nodiscard]] StateLock *stateLock() const { return state_lock_; }
  
     // Cache* GetCache() { return &l1_cache_; }
   signals:

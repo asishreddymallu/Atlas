@@ -13,16 +13,16 @@
 #include "processor/execution_trace.h"
 #include "processor/processor_state.h"
 #include "processor/registers.h"
+#include "processor/state_lock.h"
 #include "ui/processor_tab/circuit_scene.h"
 #include "processor/processor_constants.h"
 #include "common/undo_buffer.h"
 #include <QList>
 #include <QMap>
-#include <QMutex>
 #include <QString>
-#include <QWaitCondition>
 #include <QWidget>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
@@ -106,11 +106,15 @@ class ProcessorBase : public QObject
     std::atomic<bool> pause_requested_ {false};
     // one shot flag, when set the next ClearStop() leaves the processor paused (used by debug run)
     std::atomic<bool> start_paused_ {false};
+    // The run loop is waiting in its pause (WaitWhilePaused).
+    std::atomic<bool> worker_parked_ {false};
 
-    QMutex pause_mutex_;
-    QWaitCondition pause_wait_condition_;
+    // std, not Qt: QWaitCondition lets go of its mutex inside Qt, which a
+    // race-detector build cannot see (docs/TESTING.md, ATLAS_TSAN).
+    std::mutex pause_mutex_;
+    std::condition_variable pause_wait_condition_;
     // serializes cycles between the run thread and manual steps from the gui thread
-    QMutex step_mutex_;
+    std::mutex step_mutex_;
 
     // ─────────────────── THREADING INVARIANT ───────────────────────────
     // The processor object lives on a worker QThread (main_window.cpp
@@ -144,8 +148,8 @@ class ProcessorBase : public QObject
     //
     // worker_in_run_ is true for exactly as long as a Run()/DebugRun()
     // loop is executing on the worker; RunScope maintains it.
-    QMutex run_state_mutex_;
-    QWaitCondition run_idle_condition_;
+    std::mutex run_state_mutex_;
+    std::condition_variable run_idle_condition_;
     bool worker_in_run_{false};
     // The thread worker_in_run_ was set on, i.e. the thread currently
     // inside Run(). RequestStop() compares against it: a stop asked for
@@ -202,6 +206,10 @@ class ProcessorBase : public QObject
     // the front (known_issues 112).
     std::deque<std::string> input_queue_;
 
+    // Under breakpoints_mutex_, with last_breakpoint_pc_: the UI sets them
+    // during a run and the run loop reads them (known_issues 63). The loop
+    // asks TakeBreakpointHit(), which holds the lock only for the lookup.
+    mutable std::mutex breakpoints_mutex_;
     std::vector<uint64_t> breakpoints_;
     /// See EbreakRetiredPc(). UINT64_MAX: the latest step retired no ebreak.
     std::atomic<uint64_t> ebreak_retired_pc_{UINT64_MAX};
@@ -231,6 +239,11 @@ class ProcessorBase : public QObject
 
     MemoryController memory_controller_;
     RegisterFile registers_;
+    /// Held by the run thread while a step changes the state and by the UI
+    /// while it reads it (state_lock.h, known_issues 63). The register file,
+    /// the memory controller and its caches carry a pointer to it.
+    StateLock state_lock_;
+    StateLock *stateLock() { return &state_lock_; }
 
     /// The value a CSR instruction reads from `csr`. cycle (0xC00) and
     /// instret (0xC02) are live: the cycle count as the model has counted it
@@ -323,6 +336,30 @@ class ProcessorBase : public QObject
     void AddBreakpoint(uint64_t val, bool is_line = true);
     void RemoveBreakpoint(uint64_t val, bool is_line = true);
     bool CheckBreakpoint(uint64_t address);
+    /**@brief The run loop's breakpoint check, under breakpoints_mutex_: true
+     * if `pc` has a breakpoint the run has not just paused at (it then
+     * records the pause). Leaving that PC re-arms it.
+     */
+    bool TakeBreakpointHit(uint64_t pc);
+    /// The run paused at `pc` for another reason (an ebreak): a breakpoint
+    /// there does not pause again until the PC has moved on.
+    void SuppressBreakpointAt(uint64_t pc);
+    /// Reset: forget the last breakpoint paused at.
+    void ClearBreakpointTracking();
+
+    /**@brief True when ProcessorManager::step() may step: no run is going,
+     * or the run is parked in its pause (a breakpoint, an ebreak, Pause, a
+     * Debug Run). A step under a running worker would race it (known_issues
+     * 63), so it is refused.
+     */
+    bool ManualStepAllowed();
+    /**@brief The run loop's pause: waits while paused, with worker_parked_
+     * set so a manual step is allowed meanwhile. @return true if a stop
+     * ended the wait (the loop then breaks).
+     */
+    bool WaitWhilePaused();
+    /// True on the thread that is inside this processor's Run()/DebugRun().
+    bool OnRunThread() const;
 
     void RequestStop();
     void RequestPause();

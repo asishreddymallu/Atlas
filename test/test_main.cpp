@@ -65,6 +65,14 @@ bool seedSandboxConfig(const QString &configHome)
 }
 } // namespace
 
+// GCC defines __SANITIZE_THREAD__ under -fsanitize=thread; Clang says it
+// through __has_feature.
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define ATLAS_TEST_CLANG_TSAN 1
+#endif
+#endif
+
 int main(int argc, char *argv[])
 {
 #ifdef _WIN32
@@ -100,6 +108,15 @@ int main(int argc, char *argv[])
     qputenv("XDG_CACHE_HOME", cacheHome.toUtf8());
     QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, configHome);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, configHome);
+
+#if defined(__SANITIZE_THREAD__) || defined(ATLAS_TEST_CLANG_TSAN)
+    // Race-detector build (ATLAS_TSAN): an input-method plugin such as ibus
+    // starts a D-Bus thread inside Qt, which is not instrumented, and the
+    // detector reports it at startup and exit. No test types through an
+    // input method, so none is loaded.
+    qunsetenv("QT_IM_MODULE");
+    qunsetenv("QT_IM_MODULES");
+#endif
 
     QApplication app(argc, argv);
     ::testing::InitGoogleTest(&argc, argv);
