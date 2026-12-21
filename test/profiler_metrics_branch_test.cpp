@@ -77,10 +77,11 @@ TEST(ProfilerMetricsBranch, OnThePipelinesTheExistingCountersAgreeWithTakenBranc
     // The model's misprediction counter counts taken branches, and the
     // "Flushed cycles > taken branch" row counts three squashed slots per
     // taken branch (known_issues 145). Checked at the end of every example
-    // program that ends, on the four pipelines; any program where either
-    // fails is listed.
+    // program, on the four pipelines; any program where either fails is
+    // listed. Every example ends (ExamplesEnd); a run cut short is the
+    // next test.
     std::vector<std::string> differences;
-    int                      checked = 0, inFlightChecked = 0;
+    int                      checked = 0;
     for (const std::string &path : haltingExamples())
         for (const auto &[name, type] : allModels())
         {
@@ -100,15 +101,7 @@ TEST(ProfilerMetricsBranch, OnThePipelinesTheExistingCountersAgreeWithTakenBranc
             const uint64_t flushed = run.processor->TraceTotalsNow().flushedBranch;
             if (!run.halted)
             {
-                // Stopped mid-run (a program that never ends, cut at the
-                // cap): the pipeline counts a misprediction when the branch
-                // resolves in MEM, before the next instruction retires, so
-                // its counters lead by the taken branches still in flight
-                // (at most two), and the flush count stays 3 per misprediction.
-                EXPECT_LE(taken, mispredictions) << path << " on " << name;
-                EXPECT_LE(mispredictions - taken, 2u) << path << " on " << name;
-                EXPECT_EQ(flushed, 3 * mispredictions) << path << " on " << name;
-                ++inFlightChecked;
+                differences.push_back(path + " on " + name + ": still running after 40,000 cycles");
                 continue;
             }
             if (mispredictions != taken || flushed != 3 * taken)
@@ -118,11 +111,41 @@ TEST(ProfilerMetricsBranch, OnThePipelinesTheExistingCountersAgreeWithTakenBranc
             ++checked;
         }
     EXPECT_GT(checked, 150);
-    EXPECT_GE(inFlightChecked, 12); // the three examples that never end, on four pipelines
     std::string listed;
     for (const std::string &d : differences)
         listed += "\n  " + d;
     EXPECT_TRUE(differences.empty()) << differences.size() << " program(s) differ:" << listed;
+}
+
+TEST(ProfilerMetricsBranch, CutShortTheCountersLeadByTheTakenBranchesInFlight)
+{
+    // A run stopped before its end, here a self-loop cut at a cap (as three
+    // examples were until Phase 1c, known_issues 134 and 166): the pipeline
+    // counts a misprediction when the branch resolves in MEM, before the next
+    // instruction retires, so its counters lead by the taken branches still
+    // in flight (at most two), and the flush count stays 3 per misprediction.
+    // Four caps in a row stop the loop at each point of an iteration.
+    const std::string selfLoop = "addi x5, x0, 1\n"
+                                 "loop:\n"
+                                 "beq x0, x0, loop\n";
+    for (const auto &[name, type] : allModels())
+    {
+        if (type == ProcessorType::RVSS)
+            continue;
+        for (unsigned cap = 1000; cap < 1004; ++cap)
+        {
+            const MetricsRun run = runSource(selfLoop, type, cap);
+            const std::string where = std::string(name) + ", cut at " + std::to_string(cap);
+            ASSERT_FALSE(run.halted) << where;
+            const uint64_t taken          = run.stream.branchesTaken();
+            const uint64_t mispredictions = run.processor->branch_mispredictions_;
+            const uint64_t flushed        = run.processor->TraceTotalsNow().flushedBranch;
+            EXPECT_GT(taken, 200u) << where;
+            EXPECT_LE(taken, mispredictions) << where;
+            EXPECT_LE(mispredictions - taken, 2u) << where;
+            EXPECT_EQ(flushed, 3 * mispredictions) << where;
+        }
+    }
 }
 
 TEST(ProfilerMetricsBranch, ThePanelShowsNaOnTheSingleCycleProcessorAndARateOnAPipeline)

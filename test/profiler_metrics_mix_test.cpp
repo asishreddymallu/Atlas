@@ -47,13 +47,7 @@ std::vector<std::string> examplePrograms()
     QDirIterator it(QStringLiteral("../examples"), {QStringLiteral("*.s"), QStringLiteral("*.asm")},
                     QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext())
-    {
-        const QString path = it.next();
-        // A self-loop by design (known_issues 134): it never ends.
-        if (path.endsWith(QStringLiteral("cache_test_simple.asm")))
-            continue;
-        out.push_back(path.toStdString());
-    }
+        out.push_back(it.next().toStdString());
     std::sort(out.begin(), out.end());
     return out;
 }
@@ -224,7 +218,7 @@ TEST(ProfilerMetricsMix, OnEveryExampleAndModelTheMixAgreesWithTheExistingTable)
             MetricsRun run;
             try
             {
-                run = runFile(path, type, 40000); // every halting example ends within 15,117 cycles
+                run = runFile(path, type, 40000); // every example ends within 22,280 cycles
             }
             catch (const std::exception &)
             {

@@ -58,8 +58,8 @@ TEST(ProfilerMetricsSpeedup, AProgramThatNeedsInputCannotBeReplayed)
 TEST(ProfilerMetricsSpeedup, OnEveryExampleRvssCyclesEqualRetiredInstructions)
 {
     // A single-cycle processor retires one instruction per cycle. Checked on
-    // every example; the ones that do not end within the cap are listed
-    // separately (they cannot have a speed-up).
+    // every example; one that does not end within the cap cannot have a
+    // speed-up, so it is listed and fails the test.
     std::vector<std::string> differ, notEnded;
     int                      checked = 0;
     QDirIterator it(QStringLiteral("../examples"), {QStringLiteral("*.s"), QStringLiteral("*.asm")},
@@ -91,11 +91,12 @@ TEST(ProfilerMetricsSpeedup, OnEveryExampleRvssCyclesEqualRetiredInstructions)
     for (const std::string &d : differ)
         listed += "\n  " + d;
     EXPECT_TRUE(differ.empty()) << listed;
-    // The three examples that never end (recorded, not hidden).
-    std::sort(notEnded.begin(), notEnded.end());
-    EXPECT_EQ(notEnded, (std::vector<std::string>{"../examples/cache_test_2.s",
-                                                  "../examples/cache_test_simple.asm",
-                                                  "../examples/custom_policy_lfu_read_1000.s"}));
+    // Every example ends within the cap. Three closed on a self-loop until
+    // Phase 1c (known_issues 134, 166); ExamplesEnd checks every model.
+    std::string unended;
+    for (const std::string &n : notEnded)
+        unended += "\n  " + n;
+    EXPECT_TRUE(notEnded.empty()) << unended;
 }
 
 TEST(ProfilerMetricsSpeedup, TheRowIsNaUntilTheEndThenTheRatio)

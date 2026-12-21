@@ -6173,9 +6173,20 @@ This is what the hardware would do, so it is not called a bug. A lab that quotes
 
 ---
 
-## 134. `examples/cache_test_simple.asm` never ends
+## 134. FIXED: `examples/cache_test_simple.asm` never ends
 
-**Recorded (E8).** It ends with `end: beq x0, x0, end`, a self-loop, so Run does not return. It is kept in place, as asked. The cache-lab programs in `examples/cache_lab/` end by running off the end of the program.
+**Fixed in Phase 1c** (`fix(examples): three cache examples end with the exit ecall`). E8
+kept the self-loop, as asked then; Phase 1c asked for an exit. The program now ends with
+`addi a7, x0, 10` and `ecall`, the exit call, so a Run returns: 9 cycles on rvss, 13 on
+rv5-h-f. What it shows is unchanged: a store, then a miss and three hits on the same word
+(t2 to t5 hold 5 on every model but nh_nf, which handles no hazards). `cache_test_2.s` and
+`custom_policy_lfu_read_1000.s` (**166**) end the same way now.
+`ExamplesEnd.EveryExampleEndsWithinTheCycleCap` (`test/examples_terminate_test.cpp`) runs
+every program in `examples/` on all five models and fails if one is still running after
+40,000 cycles. Before the change it failed on exactly these three, on every model. The text
+below is the original finding.
+
+**Was recorded (E8).** It ends with `end: beq x0, x0, end`, a self-loop, so Run does not return. It is kept in place, as asked. The cache-lab programs in `examples/cache_lab/` end by running off the end of the program.
 
 ---
 
@@ -6862,9 +6873,18 @@ pause when the instruction reaches ID (or retires), not at fetch.
 
 ---
 
-## 166. `cache_test_2.s` and `custom_policy_lfu_read_1000.s` never end
+## 166. FIXED: `cache_test_2.s` and `custom_policy_lfu_read_1000.s` never end
 
-**Open, for Phase 1c (`fix/tests`).** Found in the Phase 1b re-check of
+**Fixed in Phase 1c**, in the same commit as **134**. Both end with the exit call (`a7` = 10,
+`ecall`) where they had `end: beq x0, x0, end`, and compute what they did before.
+`cache_test_2.s` leaves the sequential sum, 523,776, in t3 and the strided sum, 32,256, in
+t6 on rvss, h_nf and h_f. It takes 9,548 cycles on rvss and 22,280 on h_nf, now the longest
+run of any example. `custom_policy_lfu_read_1000.s` loads 111, 222, 333, 111 and 222 into
+t2 to t6 on every model but nh_nf. `CustomPolicyTest`, which steps it only until t6 is
+loaded, is unchanged. A batch `atlas-cli` run of either now ends with `VM_EXIT` on every
+model. The text below is the original finding.
+
+**Was open, for Phase 1c (`fix/tests`).** Found in the Phase 1b re-check of
 **56**: both examples end in an intended infinite loop, so a batch
 `atlas-cli` run of them only stops at its timeout. Like
 `cache_test_simple.asm` (**134**), they should end with an exit `ecall`,
