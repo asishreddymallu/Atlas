@@ -6916,9 +6916,10 @@ not while an older `ebreak`, `ecall`, CSR instruction or `fence.i` is in ID to W
 when it retires and refetches from its pc + 4, so the fetch would be discarded and made
 again: only the refetch pauses, once, as on rvss. `TakeBreakpointHit()` takes this as
 `willBeRefetched` and leaves the breakpoint armed for the refetch. A taken branch or a jump
-is different, as nothing refetches what it flushes (**168**). Execution is unchanged: every
-example on every model gives the same cycles, exit and registers as before the fix (290
-`atlas-cli` runs). Tests: `BreakpointAfterFlush.*` (`test/breakpoint_after_flush_test.cpp`,
+is different: what it flushes is fetched again only when it is also the target (**168**).
+Execution is unchanged: every example on every model gives the same cycles, exit and
+registers as before the fix (290 `atlas-cli` runs). Tests: `BreakpointAfterFlush.*`
+(`test/breakpoint_after_flush_test.cpp`,
 all five models: after an `ecall`, a CSR instruction and `fence.i`, two after an `ecall`,
 and after an `ebreak`), which paused twice on every pipeline before the fix. The two
 `EbreakRuns` tests named below now expect the rvss pauses on every model. The text below is
@@ -6984,9 +6985,9 @@ to the prompt, so that `run` or `step` continues from there.
 
 **Open, recorded in Phase 1c (`fix/tests`); the pause now says so.** A pipeline tests a
 breakpoint when its instruction is about to be fetched. Behind a taken branch or a jump,
-that instruction is fetched, then flushed, and never runs. rvss never reaches it, so it does
-not pause there. Unlike **165**, nothing fetches it again, and at the fetch a pipeline
-cannot always know: a branch in IF/ID or ID/EX is resolved only in MEM. Measured in Phase
+that instruction is fetched, then flushed, and unless it is also the target it never runs.
+rvss never reaches it, so it does not pause there. At the fetch a pipeline cannot always
+know: a branch in IF/ID or ID/EX is resolved only in MEM. Measured in Phase
 1c: a breakpoint on the instruction after `beq x0, x0, T` or `jal x0, T` pauses once on
 every pipeline, with that instruction never run, and never on rvss.
 
@@ -7016,8 +7017,25 @@ behind a taken branch, two behind it, behind a jump; no pause two behind a jump 
 behind a taken branch; one plain pause on the target of a jump and of a taken branch),
 `GuiRunSmoke.ABreakpointBehindATakenBranchSaysItMayBeFlushed`,
 `CliSmoke.TheReplSaysABreakpointBehindAJumpMayBeFlushed` and
-`CliSmoke.TheReplPausesOnceAtAJumpTarget`. Fix idea: test a breakpoint when its
-instruction reaches ID or retires, not when it is fetched.
+`CliSmoke.TheReplPausesOnceAtAJumpTarget`.
+
+Corrected in the PR #3 review: this entry said that, unlike **165**, nothing fetches such an
+instruction again. That is wrong when the instruction is also the target. A taken branch
+that skips one line is still in EX when its target is first fetched, as the line after the
+skipped one; the branch flushes that fetch, and the target is fetched again. Measured at
+`47e08ae`, every pipeline paused on both fetches, first saying the line may be flushed, then
+as any other; so did a breakpoint on the line after that target, and one on the line after
+a `jal` to the next line. rvss paused once. The fix above removed these double pauses: the
+step that takes the branch or jump is not checked, so nothing re-arms the breakpoint between
+its first pause and the refetch. One case is left. A taken branch to the very next line is
+in ID when that line is first fetched, and the run moves past the line, an ordinary step
+that re-arms the breakpoint, before the branch is resolved: a pipeline still pauses on both
+fetches there, both times as any other breakpoint. Tests:
+`BreakpointAfterFlush.AFetchedTargetOneLinePastATakenBranchPausesOnce`,
+`.TheLineAfterThatTargetPausesOnce` and `.AJumpToTheNextLinePausesOnce` (all five models;
+each paused twice on every pipeline at `47e08ae`), and
+`.ABranchToTheNextLinePausesTwiceOnAPipeline`, which pins the case left. Fix idea: test a
+breakpoint when its instruction reaches ID or retires, not when it is fetched.
 
 ---
 

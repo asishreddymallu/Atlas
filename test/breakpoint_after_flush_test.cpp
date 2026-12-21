@@ -18,6 +18,11 @@
  * nothing at the PC, so the run does not test a breakpoint there: a target
  * pauses at its own fetch, and a line skipped before it is fetched never
  * pauses.
+ *
+ * What a branch or jump flushes can be fetched again: when it is also the
+ * target, as for a branch that skips one line or a jump to the next line.
+ * Such a target pauses on its first fetch only. A taken branch to the very
+ * next line still pauses on both (known_issues 168).
  */
 #include "run_pause_support.h"
 
@@ -277,4 +282,66 @@ TYPED_TEST(BreakpointAfterFlush, ATakenBranchTargetPausesOnceAndIsNotSaidToBeFlu
                                     "addi x5, x0, 7\n"  // line 5
                                     "addi x6, x0, 9\n", // line 6
                                     5);
+}
+
+// known_issues 168, corrected: a target can be fetched twice. A branch that
+// skips one line is still in EX when its target is first fetched, as the
+// line after the skipped one; taken, it flushes that fetch, and the target
+// is fetched again. Every pipeline paused on both fetches (47e08ae). Now
+// the run tests no breakpoint before the step that takes the branch, so
+// nothing re-arms the breakpoint between its pause and the refetch, which
+// does not pause.
+TYPED_TEST(BreakpointAfterFlush, AFetchedTargetOneLinePastATakenBranchPausesOnce)
+{
+    expectOneTargetPause<TypeParam>("beq x0, x0, T\n"   // line 1
+                                    "addi x7, x0, 1\n"  // line 2: skipped
+                                    "T:\n"              // line 3
+                                    "addi x5, x0, 7\n"  // line 4
+                                    "addi x6, x0, 9\n", // line 5
+                                    4);
+}
+
+// The line after that target was the PC before the step that takes the
+// branch, which fetches nothing, and paused there and again at its fetch.
+TYPED_TEST(BreakpointAfterFlush, TheLineAfterThatTargetPausesOnce)
+{
+    expectOneTargetPause<TypeParam>("beq x0, x0, T\n"   // line 1
+                                    "addi x7, x0, 1\n"  // line 2: skipped
+                                    "T:\n"              // line 3
+                                    "addi x0, x0, 0\n"  // line 4
+                                    "addi x5, x0, 7\n"  // line 5
+                                    "addi x6, x0, 9\n", // line 6
+                                    5);
+}
+
+// A jump to the next line: that line is fetched behind the jump, flushed
+// and fetched again, as above.
+TYPED_TEST(BreakpointAfterFlush, AJumpToTheNextLinePausesOnce)
+{
+    expectOneTargetPause<TypeParam>("jal x0, N\n"       // line 1
+                                    "N:\n"              // line 2
+                                    "addi x5, x0, 7\n"  // line 3
+                                    "addi x6, x0, 9\n", // line 4
+                                    3);
+}
+
+// Still open (168): a branch to the very next line is in ID when that line
+// is first fetched. The run then moves past the line, an ordinary step that
+// re-arms the breakpoint, before the branch is resolved and the line is
+// fetched again: a pipeline pauses on both fetches. Neither pause says "may
+// be flushed", as the line runs. Pinned, so a fix shows here.
+TYPED_TEST(BreakpointAfterFlush, ABranchToTheNextLinePausesTwiceOnAPipeline)
+{
+    const std::vector<Pause> seen = pausesOf<TypeParam>("beq x0, x0, N\n"   // line 1
+                                                        "N:\n"              // line 2
+                                                        "addi x5, x0, 7\n"  // line 3
+                                                        "addi x6, x0, 9\n", // line 4
+                                                        {3});
+    constexpr bool rvss = std::is_same_v<TypeParam, RVSSProcessor>;
+    ASSERT_EQ(seen.size(), rvss ? 1u : 2u);
+    for (const Pause &pause : seen)
+    {
+        EXPECT_EQ(pause.x5, 0u) << "line 3 ran before a pause";
+        EXPECT_EQ(pause.risk, ProcessorBase::FetchRisk::None);
+    }
 }

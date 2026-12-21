@@ -40,7 +40,7 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 | # | Open item |
 | --- | --- |
 | 86 | A pipelined `Run()` stops on the breakpoint `LoadProgram` plants past the last instruction. The window and, since final/tidy, the CLI clear it after a load, but the core still plants it. |
-| 168 | On a pipeline, a breakpoint behind a taken branch or a jump pauses on an instruction that never runs. The pause now says the instruction may be flushed. |
+| 168 | On a pipeline, a breakpoint behind a taken branch or a jump pauses on an instruction that never runs. The pause now says the instruction may be flushed. A breakpoint on the line a taken branch goes to still pauses twice when that is the very next line. |
 | 97 | RVSS Undo and Redo do not restore the control unit, so the single-cycle wires describe the wrong instruction. |
 | 99 | Stopping a paused run makes the old processor clock once more, and that clock can arrive after a processor switch. The stage selection guards against it; the entry records no general fix. |
 | 100 | The single-cycle stage cell shows the wrong instruction after Undo (same root cause as 97). |
