@@ -5,7 +5,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
 
 cmake -S . -B build-tests -G Ninja -DENABLE_TESTS=ON > /dev/null
-cmake --build build-tests > /dev/null
+# Six jobs: an unlimited parallel build can run a laptop out of memory.
+cmake --build build-tests -j 6 > /dev/null
 
 # Eight at a time: each test process has its own vm_state/ and temporary
 # directory (known_issues 150, docs/TESTING.md).

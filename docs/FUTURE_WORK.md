@@ -39,21 +39,16 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 
 | # | Open item |
 | --- | --- |
-| 63 | The UI thread reads processor state owned by the worker thread during a run. |
 | 86 | A pipelined `Run()` stops on the breakpoint `LoadProgram` plants past the last instruction. The window and, since final/tidy, the CLI clear it after a load, but the core still plants it. |
 | 168 | On a pipeline, a breakpoint behind a taken branch or a jump pauses on an instruction that never runs. The pause now says the instruction may be flushed. |
 | 97 | RVSS Undo and Redo do not restore the control unit, so the single-cycle wires describe the wrong instruction. |
 | 99 | Stopping a paused run makes the old processor clock once more, and that clock can arrive after a processor switch. The stage selection guards against it; the entry records no general fix. |
 | 100 | The single-cycle stage cell shows the wrong instruction after Undo (same root cause as 97). |
-| 112 | Undoing an ecall read does not give the input back, so stepping it again waits for input. |
-| 161 | After an exit ecall, rvss overwrites `VM_EXIT` with `VM_STEP_COMPLETED`, so `output_status_` does not show the exit (Phase 1b). |
 
 ## Caches
 
 | # | Open item |
 | --- | --- |
-| 83 | The cache's own undo history is never called, so Undo doubles the hit, miss and eviction counters. |
-| 162 | `fence.i` does not make stores to code visible: the I-cache is never invalidated, and the pipelines do not flush what they already fetched. |
 | 130 | A no-write-allocate store miss reaches the next level as four byte writes, so L2 counts four misses (asked, not decided). |
 | 131 | `CacheConfig::lineCount` holds the number of sets, and the UI's "2^n Lines" sets it. Only the label and field name are wrong. |
 | 132 | The pipelines count wrong-path instruction fetches in the instruction cache (what hardware does; recorded). |

@@ -11,6 +11,10 @@
 # The input's absolute path is replaced by its repo-relative name in every
 # dump, so the result does not depend on where the checkout lives.
 set -u
+# One byte order for sort, comm and the --record glob, whatever the
+# caller's locale. Under en_US.UTF-8, comm called sort's own output "not
+# in sorted order" and printed three warnings per check.
+export LC_ALL=C
 HERE=$(cd "$(dirname "$0")" && pwd)
 VERIFY=$(dirname "$HERE"); ROOT=$(dirname "$VERIFY")
 OUT=${ATLAS_VERIFY_OUT:-$VERIFY/out}/asm/dumps
