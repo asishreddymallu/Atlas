@@ -80,6 +80,7 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 | 50 | The label index and the lexer disagree about which token is the reference on one kind of malformed line. |
 | 88 | Every theme fills a Disabled palette group that the stylesheet makes unreachable. |
 | 151 | A long timing-grid jump takes 1.7 s; the 1 s target is not met. |
+| 171 | In the window, a pause, a stage highlight and a run error name expanded lines, which differ from the Input pane's after a custom pseudo-instruction that expands to several lines. |
 | 10 | Ribbon buttons are not in the keyboard tab chain *(design limit)*. |
 | 11 | The window cannot be narrower than 849 px *(design limit)*. |
 | 14 | Ribbon separators are below 3:1 contrast on purpose *(design limit)*. |

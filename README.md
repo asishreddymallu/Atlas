@@ -103,7 +103,7 @@ Write or open a `.s` file in the Editor tab and press **Run** (or **Debug Run**,
 cmake --preset linux-test && cmake --build --preset linux-test && ctest --preset linux-test
 ```
 
-There are 4,725 tests, all passing. `scripts/test.sh` runs them 8 at a time, in about 2 minutes (a serial run takes about 14). See [docs/TESTING.md](docs/TESTING.md).
+There are 4,730 tests, all passing. `scripts/test.sh` runs them 8 at a time, in about 2 minutes (a serial run takes about 14). See [docs/TESTING.md](docs/TESTING.md).
 
 ## Command line
 
@@ -135,7 +135,7 @@ The lab's expected hit, miss and eviction counts are measured and pinned by the 
 | `src/` | The simulator and the application: assembler, processor models, caches, scheduler, UI. |
 | `cli/` | The command-line simulator, `atlas-cli`. |
 | `main.cpp` | The application's entry point. |
-| `test/` | The GoogleTest suite (4,725 tests). |
+| `test/` | The GoogleTest suite (4,730 tests). |
 | `examples/` | Example programs: hazards, F/D, cache lab, scheduler demos, Lua replacement policies. |
 | `resources/` | Compiled-in resources: themes, icons, fonts, processor diagrams, instruction data. |
 | `external/` | Vendored Lua 5.5.0, for custom cache replacement policies. |

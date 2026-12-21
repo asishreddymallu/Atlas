@@ -27,6 +27,7 @@
  * ProcessorManager::pushInput (known_issues 140), so the read waits until
  * Stop. That case checks the wait and the stop, not the read.
  */
+#include "common/globals.h"
 #include "processor/processor_types.h"
 #include "ui/editor_tab/main_editor.h"
 #include "ui/editor_tab/editor_tab.h"
@@ -39,6 +40,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QLabel>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -46,8 +48,10 @@
 #include <QTimer>
 #include <QPlainTextEdit>
 #include <QSpinBox>
+#include <QTemporaryDir>
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <sstream>
@@ -639,6 +643,82 @@ TEST_P(GuiRunSmoke, ABreakpointBehindATakenBranchSaysItMayBeFlushed)
     EXPECT_EQ(status->text(), "Program finished");
     EXPECT_EQ(w.gpr(t0r), 0u) << "line 3 ran";
     EXPECT_EQ(w.gpr(t2r), 7u);
+    EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
+}
+
+// known_issues 170: the window assembles the expanded text, so the VM's
+// breakpoint lines are expanded lines. A breakpoint after a custom
+// pseudo-instruction that expands to two lines paused one instruction
+// early, on the pseudo-instruction's second line.
+namespace
+{
+const char *kTwoLinePseudo =
+    R"json({ "two": { "args": ["r1", "r2"], "expansion": ["addi r1, x0, 1", "addi r2, x0, 2"] } })json";
+const char *kAfterAPseudoProgram = ".text\n"
+                                   "    two t0, t3\n"     // line 2: expanded lines 2 and 3
+                                   "    addi t1, x0, 5\n" // line 3: expanded line 4
+                                   "    addi t2, x0, 6\n"; // line 4: expanded line 5
+
+/// Points the expander at a file of the test's own while in scope, as
+/// pseudo_inst_test.cpp does.
+struct CustomPseudoFile
+{
+    QTemporaryDir         dir;
+    std::filesystem::path saved = globals::custom_pseudo_instructions_file_path;
+    explicit CustomPseudoFile(const QByteArray &json)
+    {
+        globals::custom_pseudo_instructions_file_path =
+            std::filesystem::path(dir.path().toStdString()) / "custom_pseudo_instructions.json";
+        QFile file(dir.filePath(QStringLiteral("custom_pseudo_instructions.json")));
+        written = dir.isValid() && file.open(QIODevice::WriteOnly) && file.write(json) == json.size();
+    }
+    ~CustomPseudoFile() { globals::custom_pseudo_instructions_file_path = saved; }
+    bool written{false};
+};
+} // namespace
+
+TEST_P(GuiRunSmoke, ABreakpointAfterAMultiLinePseudoInstructionPausesOnItsOwnLine)
+{
+    const CustomPseudoFile pseudo(kTwoLinePseudo);
+    ASSERT_TRUE(pseudo.written);
+    const bool rvss = typeNamed(GetParam()) == ProcessorType::RVSS;
+    Window w;
+    ASSERT_TRUE(w.ready());
+    ASSERT_NE(w.pause, nullptr) << "no Pause action";
+    // Editor has no Q_OBJECT; the Window helper casts its pane the same way.
+    auto *expanded =
+        static_cast<Editor *>(w.window.findChild<QPlainTextEdit *>("expandedTextEdit"));
+    ASSERT_NE(expanded, nullptr);
+    w.use(typeNamed(GetParam()));
+    w.editor->setPlainText(QString::fromUtf8(kAfterAPseudoProgram));
+    w.editor->setBreakpoints({3});
+    QApplication::processEvents();
+    w.run->trigger();
+    ASSERT_TRUE(waitUntil([&] { return w.pause->text() == "Resume"; }))
+        << "the run never paused on line 3";
+    spin(50);
+
+    // The instruction the run stopped before - next to execute on rvss,
+    // next to fetch on a pipeline - as the Expanded pane marks it.
+    const std::string next  = rvss ? "." : "IF";
+    int               pause = 0;
+    for (const auto &[line, label] : expanded->linesToHighlight())
+        if (label == next)
+            pause = line;
+    EXPECT_EQ(pause, 4) << "paused before expanded line " << pause
+                        << ", not before line 3's instruction";
+    if (rvss)
+    {
+        EXPECT_EQ(w.gpr(t3r), 2u) << "the pseudo-instruction's second line had not run";
+        EXPECT_EQ(w.gpr(t1r), 0u) << "line 3 ran before its pause";
+    }
+
+    w.pause->trigger(); // Resume
+    ASSERT_TRUE(waitUntil([&] { return w.debug->isEnabled() && w.run->text() == "Run"; }));
+    EXPECT_EQ(w.gpr(t0r), 1u);
+    EXPECT_EQ(w.gpr(t3r), 2u);
+    EXPECT_EQ(w.gpr(t1r), 5u);
+    EXPECT_EQ(w.gpr(t2r), 6u);
     EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
 }
 

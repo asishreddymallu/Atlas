@@ -35,8 +35,8 @@
 
 ## Known Baseline Issues & Verified Facts
 1. **Test Suite Status & Harness Resolution**:
-   - Total registered tests: **4,725** (Phase 1c, fix/tests; 4,639 after Phase 1b, 4,438 after Phase 1a, 158 at the original audit).
-   - Test execution result: **4,725/4,725 pass** under `ctest --test-dir build-tests`, serially or with `-j 8`. Since Phase 1c each test process has its own `vm_state/` and temporary directory, so parallel runs are safe (known_issues 150, `docs/TESTING.md`).
+   - Total registered tests: **4,730** (Phase 1c, fix/tests; 4,639 after Phase 1b, 4,438 after Phase 1a, 158 at the original audit).
+   - Test execution result: **4,730/4,730 pass** under `ctest --test-dir build-tests`, serially or with `-j 8`. Since Phase 1c each test process has its own `vm_state/` and temporary directory, so parallel runs are safe (known_issues 150, `docs/TESTING.md`).
    - *Harness Root Cause 1*: `test/test_main.cpp` originally lacked a `QApplication`. Constructing any RVSS/RV5S processor builds a `QGraphicsScene`, which crashed with `SIGSEGV` when uninitialized in headless environments. Fixed with an offscreen headless `QApplication` in `test_main.cpp`.
    - *Harness Root Cause 2*: Tests open `"../examples/..."` (~100 occurrences), requiring execution with working directory set to `test/`. CTest sets this automatically via `gtest_discover_tests` `WORKING_DIRECTORY`.
    - Earlier "43 pass / 115 fail" figures were due to running without QApplication / wrong working directory, not simulator logic bugs.

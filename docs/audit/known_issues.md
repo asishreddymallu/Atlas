@@ -7037,3 +7037,43 @@ same file. A test process that is killed or crashes also leaves its sandbox, wit
 seeded `Atlas.conf` in it, as nothing runs to remove it. No test reads a sandbox it did
 not make, so runs are not affected. Fix idea: flush `AppSettings` (a `sync()`) in
 `test_main` before the sandbox goes.
+
+---
+
+## 170. FIXED: In the window, a breakpoint after a multi-line custom pseudo-instruction pauses on an earlier instruction
+
+**Fixed in the PR #3 review** (`fix(breakpoints): a breakpoint after a multi-line
+pseudo-instruction pauses on its own line`). The window assembles the expanded text:
+`MainWindow::tryParseAndLoadProgram()` expands the custom pseudo-instructions
+(`customPseudoManager::expandPseudoInstruction()`) and assembles the result, so the line
+numbers in the `AssembledProgram` are expanded lines. So are the lines
+`ProcessorBase::SetBreakpoints()` looks up in `line_number_instruction_number_mapping`. The
+window handed the VM the Input pane's source lines. A pseudo-instruction that expands to n
+lines moved every breakpoint after it n - 1 instructions earlier: with a two-line
+pseudo-instruction on line 2, a breakpoint on line 3 paused before the pseudo-instruction's
+second line, on all five models. Since the fix to **8** a use written with ", " expands, so
+a common spelling reached it. The window now hands the VM
+`EditorTab::breakpointsForExpandedView()`: each breakpoint's first expanded line, where the
+Expanded pane puts its dot (`docs/design/editor_shortcuts.md`). `atlas-cli` does not expand
+custom pseudo-instructions, so the REPL was not affected. Test:
+`GuiRunSmoke.ABreakpointAfterAMultiLinePseudoInstructionPausesOnItsOwnLine` (all five
+models), which paused before expanded line 3 before the fix. The line numbers the window
+shows for a pause are still expanded lines (**171**).
+
+---
+
+## 171. In the window, a pause, a stage highlight and a run error name expanded lines
+
+**Open, found in the PR #3 review.** The window's line numbers for a loaded program come
+from `AssembledProgram::instruction_number_line_number_mapping`, which is built from the
+expanded text (**170**), and nothing maps them back to the lines the user wrote.
+`ProcessorManager::updateEditorHighlight()` gives each stage's line, and
+`EditorTab::highlightLines()` puts it on the Input pane unchanged (and on the Expanded pane,
+where it is right). `ProcessorManager::lineOfPc()`, behind `Paused at ebreak (line N)` and
+`Paused at line N (fetched; may be flushed by ...)`, and
+`ProcessorManager::resolveCurrentSourceLine()`, behind the line a run error marks, read the
+same mapping. After a custom pseudo-instruction that expands to n lines, each names a line
+n - 1 further down the Input pane than the one it means. With no multi-line
+pseudo-instruction the two numberings agree. The diagnostics already map back
+(`EditorTab::mappedOriginalLine()`). Fix idea: map these lines with `mappedOriginalLine()`
+before they reach the Input pane or the status.

@@ -131,9 +131,11 @@ expanded-line → original-line mapping the other way.
 | a source line that produces no expanded line (a comment, a blank) | no dot — there is nowhere to put it | `ExpandedBreakpoints.ABreakpointOnALineThatProducesNoExpandedLineGetsNoDot` |
 | no pseudo-instructions, so nothing expands | the same line numbers as the Input pane | `ExpandedBreakpoints.WithNoMappingRecordedTheTwoPanesAgreeLineForLine`, `ExpandedBreakpoints.ShowingTheExpandedViewPutsTheDotsThereAndChangesNothingElse` |
 
-The pane stays interaction-disabled, the gutter still toggles on the Input
-pane only, and what `MainWindow` hands the VM is still the Input pane's
-source lines.
+The pane stays interaction-disabled, and the gutter still toggles on the
+Input pane only. `MainWindow` hands the VM these same expanded lines, as the
+assembler numbers the expanded text: a breakpoint after a pseudo-instruction
+that expands to several lines pauses on its own line's instruction
+(known_issues 170, `GuiRunSmoke.ABreakpointAfterAMultiLinePseudoInstructionPausesOnItsOwnLine`).
 
 Invariants, asserted after each of 200 random keys from a fixed seed in
 `BreakpointKeysInvariants.TwoHundredRandomKeysKeepThemLegal`: never below

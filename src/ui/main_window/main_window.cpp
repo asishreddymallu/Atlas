@@ -1202,7 +1202,11 @@ bool MainWindow::tryParseAndLoadProgram()
         profilerTab->setSourceText(QString::fromStdString(rawText));
         
         m_processorManager->loadProgram(assembledProgram);
-        m_processorManager->setBreakpoints(editor->getBreakpoints());
+        // The VM's breakpoint lines are the assembler's, expanded lines:
+        // each breakpoint goes to the first line its source line became,
+        // where the Expanded pane puts its dot (known_issues 170).
+        m_processorManager->setBreakpoints(
+            editor->breakpointsForExpandedView(expandedToOriginalLine));
         if (auto *cacheTab = dynamic_cast<CacheTab *>(m_tabs[TabIndex::CacheTabIndex]))
             cacheTab->resyncLiveView(); // the load reset the caches; no run yet
         return true;
