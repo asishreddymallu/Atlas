@@ -36,12 +36,21 @@ protected:
 	std::filesystem::path original_custom_pseudo_path_;
 };
 
-// Disabled: Does not compile (uses capitalized 'CustomPseudoManager' instead of namespace 'customPseudoManager')
+// Disabled: both tests below compile now (the namespace is fixed) but fail,
+// for two reasons measured in Phase 1c:
+// 1. "myadd x3, x4" is returned unchanged. expandPseudoInstruction splits
+//    the line on whitespace, then each piece on ',', so "x3," gives
+//    ["x3", ""], and the empty piece counts as a malformed argument. That
+//    is known_issues 8's defect, in the argument loop. "myadd x3 x4" and
+//    "myadd x3,x4" do expand.
+// 2. The expander joins operands with ", " ("add x10, x3, x4"), and the
+//    expected strings below have no commas.
+// Re-enabling them waits on a decision (docs/audit/disabled_tests.md).
 #if 0
 TEST_F(CustomPseudoManagerTest, AddPseudoInstructionAndExpandSingleLine)
 {
 	QString error;
-	const bool added = CustomPseudoManager::addCustomPseudoInstruction(
+	const bool added = customPseudoManager::addCustomPseudoInstruction(
 		"myadd r1, r2",
 		"add x10 r1 r2",
 		error);
@@ -49,18 +58,18 @@ TEST_F(CustomPseudoManagerTest, AddPseudoInstructionAndExpandSingleLine)
 	ASSERT_TRUE(added) << error.toStdString();
 
 	const std::string source = "myadd x3, x4";
-	const std::string expanded = CustomPseudoManager::expandPseudoInstruction(source);
+	const std::string expanded = customPseudoManager::expandPseudoInstruction(source);
 
 	EXPECT_EQ(expanded, "add x10 x3 x4");
 }
 #endif
 
-// Disabled: Does not compile (uses capitalized 'CustomPseudoManager' instead of namespace 'customPseudoManager')
+// Disabled: fails for the same two reasons as the test above.
 #if 0
 TEST_F(CustomPseudoManagerTest, ExpandPseudoInstructionWithMultipleExpansionLines)
 {
 	QString error;
-	const bool added = CustomPseudoManager::addCustomPseudoInstruction(
+	const bool added = customPseudoManager::addCustomPseudoInstruction(
 		"save2 r1, r2",
 		"addi x2 x2 -8\n"
 		"sw r1 x2 0\n"
@@ -70,7 +79,7 @@ TEST_F(CustomPseudoManagerTest, ExpandPseudoInstructionWithMultipleExpansionLine
 	ASSERT_TRUE(added) << error.toStdString();
 
 	const std::string source = "save2 x8, x9";
-	const std::string expanded = CustomPseudoManager::expandPseudoInstruction(source);
+	const std::string expanded = customPseudoManager::expandPseudoInstruction(source);
 
 	EXPECT_EQ(expanded,
 			  "addi x2 x2 -8\n"

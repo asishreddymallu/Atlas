@@ -146,7 +146,7 @@ Recorded because they changed reported columns on directive lines.
 
 ---
 
-## 8. A custom pseudo-instruction whose expansion uses ", " is silently skipped
+## 8. A custom pseudo-instruction is silently skipped when its expansion, or a use of it, has ", "
 
 - **Where**: `src/custom_pseudo_manager/custom_pseudo_manager.cpp`, the
   expansion loop in `expandPseudoInstruction` (the `badExpansion` guard).
@@ -175,6 +175,22 @@ Recorded because they changed reported columns on directive lines.
 - **Status**: not fixed. The guard is meant to reject genuinely malformed
   templates such as consecutive commas; it should trim pieces before testing
   for emptiness rather than treating a trailing comma as malformed.
+- **The use has the same defect (Phase 1c).** The argument loop
+  (`badArgs`) splits the use on whitespace and then each piece on `,` with
+  `Qt::KeepEmptyParts`. So `x3,` gives `["x3", ""]`, the empty piece counts
+  as a malformed argument, and the line is returned unchanged. Measured
+  with `myadd r1, r2` defined as `add x10 r1 r2`:
+
+  | Use | Expanded to |
+  |---|---|
+  | `myadd x3 x4` | `add x10, x3, x4` |
+  | `myadd x3,x4` | `add x10, x3, x4` |
+  | `myadd x3, x4` | `myadd x3, x4`, unchanged |
+
+  This is why the two `CustomPseudoManagerTest` tests disabled for a
+  namespace typo still fail once the typo is fixed. Their expected strings
+  also have no commas, while the expander joins operands with `", "`. They
+  stay disabled until this is decided (`docs/audit/disabled_tests.md`).
 
 ---
 

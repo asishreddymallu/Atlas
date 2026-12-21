@@ -2,6 +2,18 @@
 
 # Disabled Tests Audit & Investigation
 
+## Status after Phase 1c (2026-12-21, branch `fix/tests`)
+
+**2 tests remain disabled**, both `#if 0` blocks in `test/pseudo_inst_test.cpp`. That is down from 5. All 5 were re-run.
+
+| Test | Phase 1c outcome |
+| :--- | :--- |
+| `FExt_MixedHazard_H_F.mixed_gpr_fpr_hazard`, `FExt_ConvertHazard_H_F.convert_hazard` | **Re-enabled; they pass unchanged.** `6912b0c` fixed them (known_issues 76, defect 1). The FP execute path read an FP instruction's integer source from the register file, so `fcvt.s.w f1, x5` right after `addi x5, x0, 8` read 0. **Mutation check:** turning off that EX/MEM forward (`src/processor/rv5s/rv5s_forwarding.h:124`) fails exactly these two of the 42 `FExt_` tests, with x10 = 0 and x11 = 1, the values recorded below. |
+| `FExt_CompareHazard_H_F.compare_hazard` | **Re-enabled; it passes unchanged.** The same commit fixed it (defect 3). `fle.s x12, f3, f12` in EX/MEM looked like a write to f12, so its result was forwarded into `flt.s x13, f12, f3`. **Mutation check:** letting a compare claim an f destination (`rv5s_forwarding.h:108`) fails only this test, with x13 = 1 as recorded. |
+| `CustomPseudoManagerTest.AddPseudoInstructionAndExpandSingleLine`, `CustomPseudoManagerTest.ExpandPseudoInstructionWithMultipleExpansionLines` | **Still disabled.** The namespace is fixed (`customPseudoManager`), so they compile, but they fail for two reasons. (1) The expander returns `myadd x3, x4` and `save2 x8, x9` unchanged: the empty piece after a trailing comma counts as a malformed argument (known_issues 8, now recorded for the argument loop too). (2) The expected strings have no commas, but the expander joins operands with `", "`. Re-enabling them needs a decision: whether to fix the expander and the strings. |
+
+Both mutations were undone before the commit.
+
 ## Status after E8 (2026-11-20, branch `feat/cache-lab`)
 
 **5 tests remain disabled** (all `#if 0`), down from 17. Every test below was re-run.
