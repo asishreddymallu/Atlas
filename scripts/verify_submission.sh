@@ -75,7 +75,7 @@ start=$SECONDS
 if [ $QUICK = 1 ]; then
   echo "== tests, quick: CliSmoke, Scheduler*, CacheLab*, Version (log: $LOG/tests.log)"
   if cmake -S . -B build-tests -G Ninja -DENABLE_TESTS=ON > "$LOG/tests.log" 2>&1 &&
-     cmake --build build-tests >> "$LOG/tests.log" 2>&1; then
+     cmake --build build-tests -j 6 >> "$LOG/tests.log" 2>&1; then
     ctest --test-dir build-tests --output-on-failure -R '^([A-Za-z]+/)?(CliSmoke|Scheduler[A-Za-z]*|CacheLab[A-Za-z]*|Version)\.' \
       >> "$LOG/tests.log" 2>&1
     summary=$(grep -E 'tests passed|tests failed' "$LOG/tests.log" | tail -1)

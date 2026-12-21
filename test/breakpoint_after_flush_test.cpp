@@ -119,7 +119,9 @@ void expectOneBreakpointPause(const std::string &flusher, uint64_t line)
     EXPECT_FALSE(seen[0].ebreak);
     EXPECT_GE(seen[0].retired, 6u) << flusher << ": paused before it retired";
     if (line == 7)
+    {
         EXPECT_EQ(seen[0].x5, 0u) << "line 7 ran before its pause";
+    }
     EXPECT_EQ(seen[0].risk, ProcessorBase::FetchRisk::None);
 }
 } // namespace

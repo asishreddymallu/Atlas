@@ -29,7 +29,7 @@ done
 if [ $BUILD_STEP = 1 ]; then
   echo "== build probes ($BUILD)"
   cmake -S "$ROOT" -B "$BUILD" -G Ninja -DATLAS_BUILD_VERIFICATION=ON > /dev/null || exit 2
-  cmake --build "$BUILD" --target atlas_verify_sweep atlas_verify_cacheprobe atlas_verify_asm || exit 2
+  cmake --build "$BUILD" -j 6 --target atlas_verify_sweep atlas_verify_cacheprobe atlas_verify_asm || exit 2
 fi
 mkdir -p "$OUT"
 SUMMARY=$OUT/summary.txt; : > "$SUMMARY"
