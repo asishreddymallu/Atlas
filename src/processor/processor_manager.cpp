@@ -442,6 +442,25 @@ std::optional<int> ProcessorManager::lineOfPc(uint64_t pc) const
     return static_cast<int>(it->second);
 }
 
+QString ProcessorManager::breakpointPauseStatus() const
+{
+    // The pipeline registers and the PC, read together under the state lock
+    // like the counter getters below (known_issues 63).
+    StateGuard guard(m_currentProcessor->stateLock());
+    if (m_currentProcessor->EbreakRetiredPc())
+        return {};
+    const ProcessorBase::FetchRisk risk = m_currentProcessor->NextFetchRisk();
+    if (risk == ProcessorBase::FetchRisk::None)
+        return {};
+    const uint64_t           pc    = m_currentProcessor->program_counter_;
+    const std::optional<int> line  = lineOfPc(pc);
+    const QString            where = line ? QStringLiteral("line %1").arg(*line)
+                                          : QStringLiteral("PC 0x%1").arg(pc, 0, 16);
+    const QString by = risk == ProcessorBase::FetchRisk::Jump ? QStringLiteral("jump")
+                                                              : QStringLiteral("branch");
+    return QStringLiteral("Paused at %1 (fetched; may be flushed by the %2)").arg(where, by);
+}
+
 void ProcessorManager::setRunReturnsOnPause(bool on)
 {
     m_runReturnsOnPause = on;

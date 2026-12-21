@@ -153,6 +153,14 @@ int RunRepl(ProcessorManager &manager, command_handler::ReplState &state)
                       [&manager]()
                       {
                           const std::optional<uint64_t> ebreak = manager.ebreakPc();
+                          // A breakpoint whose instruction an older branch or
+                          // jump may flush says so (known_issues 168).
+                          if (const QString risky = ebreak ? QString() : manager.breakpointPauseStatus();
+                              !risky.isEmpty())
+                          {
+                              std::cout << risky.toStdString() << "; 'run' goes on" << std::endl;
+                              return;
+                          }
                           const uint64_t pc = ebreak ? *ebreak : manager.getProgramCounter();
                           std::cout << "Paused at " << (ebreak ? "ebreak" : "breakpoint");
                           if (const std::optional<int> line = manager.lineOfPc(pc))

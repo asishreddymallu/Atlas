@@ -6859,9 +6859,24 @@ are not in a step's record:
 
 ---
 
-## 165. On a pipeline, a breakpoint after a flushing instruction pauses twice
+## 165. FIXED: On a pipeline, a breakpoint after a flushing instruction pauses twice
 
-**Open, for a later phase.** The pipelines test breakpoints at **fetch**.
+**Fixed in Phase 1c** (`fix(breakpoints): a breakpoint after a flushing instruction pauses
+once`). A pipeline still tests a breakpoint when its instruction is about to be fetched, but
+not while an older `ebreak`, `ecall`, CSR instruction or `fence.i` is in ID to WB
+(`RV5StageVM_Base::nextFetchWillBeRefetched()`). That instruction flushes every younger one
+when it retires and refetches from its pc + 4, so the fetch would be discarded and made
+again: only the refetch pauses, once, as on rvss. `TakeBreakpointHit()` takes this as
+`willBeRefetched` and leaves the breakpoint armed for the refetch. A taken branch or a jump
+is different, as nothing refetches what it flushes (**168**). Execution is unchanged: every
+example on every model gives the same cycles, exit and registers as before the fix (290
+`atlas-cli` runs). Tests: `BreakpointAfterFlush.*` (`test/breakpoint_after_flush_test.cpp`,
+all five models: after an `ecall`, a CSR instruction and `fence.i`, two after an `ecall`,
+and after an `ebreak`), which paused twice on every pipeline before the fix. The two
+`EbreakRuns` tests named below now expect the rvss pauses on every model. The text below is
+the original finding.
+
+**Was open, for a later phase.** The pipelines test breakpoints at **fetch**.
 An instruction that flushes the younger stages (`ebreak`, `ecall`, a CSR
 instruction, `fence.i`, a taken branch) discards instructions already
 fetched, and they are fetched again. A breakpoint on one of those
@@ -6914,6 +6929,28 @@ is blocked inside `run`. Measured on `fix/runtime`, rvss: `load`,
 hangs until killed. An `ebreak` does not hang, because the CLI goes on
 past it (`ContinuePastEbreaks`). Fix idea: print the breakpoint and return
 to the prompt, so that `run` or `step` continues from there.
+
+---
+
+## 168. On a pipeline, a breakpoint behind a taken branch or a jump pauses on an instruction that never runs
+
+**Open, recorded in Phase 1c (`fix/tests`); the pause now says so.** A pipeline tests a
+breakpoint when its instruction is about to be fetched. Behind a taken branch or a jump,
+that instruction is fetched, then flushed, and never runs. rvss never reaches it, so it does
+not pause there. Unlike **165**, nothing fetches it again, and at the fetch a pipeline
+cannot always know: a branch in IF/ID or ID/EX is resolved only in MEM. Measured in Phase
+1c: a breakpoint on the instruction after `beq x0, x0, T` or `jal x0, T` pauses once on
+every pipeline, with that instruction never run, and never on rvss.
+
+Since Phase 1c the window's run status and the `atlas-cli` REPL say so for such a pause:
+`Paused at line N (fetched; may be flushed by the branch)`, or `... by the jump`
+(`ProcessorBase::NextFetchRisk()`, `ProcessorManager::breakpointPauseStatus()`). It says
+"may": a branch not yet resolved may not be taken. Any other breakpoint pause reads as
+before. Tests: `BreakpointAfterFlush.BehindATakenBranchAPipelineSaysItMayBeFlushed` and
+`BreakpointAfterFlush.BehindAJumpAPipelineSaysItMayBeFlushed` (all five models),
+`GuiRunSmoke.ABreakpointBehindATakenBranchSaysItMayBeFlushed` and
+`CliSmoke.TheReplSaysABreakpointBehindAJumpMayBeFlushed`. Fix idea: test a breakpoint when
+its instruction reaches ID or retires, not when it is fetched.
 
 ---
 

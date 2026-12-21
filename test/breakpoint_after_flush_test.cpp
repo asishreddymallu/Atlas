@@ -1,0 +1,193 @@
+/**
+ * @file breakpoint_after_flush_test.cpp
+ * @brief A breakpoint behind an instruction that flushes the pipeline pauses
+ *        once, as on rvss (known_issues 165); a breakpoint fetched behind a
+ *        branch or jump says it may be flushed (known_issues 168).
+ *
+ * The pipelines test a breakpoint when its instruction is about to be
+ * fetched. An ecall, an ebreak, a CSR instruction and fence.i flush every
+ * younger instruction when they retire and refetch from their pc + 4, so an
+ * instruction fetched behind one is fetched twice, and the run paused on
+ * both fetches. It now waits for the refetch.
+ *
+ * A branch or jump is different: what it flushes is never refetched, and
+ * rvss never reaches it. A pipeline cannot know at the fetch, so it still
+ * pauses there, and says the instruction may be flushed.
+ */
+#include "run_pause_support.h"
+
+#include <gtest/gtest.h>
+
+#include <ostream>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+namespace Atlas
+{
+// Found by argument-dependent lookup: failures name the risk.
+static void PrintTo(ProcessorBase::FetchRisk risk, std::ostream *os)
+{
+    switch (risk)
+    {
+    case ProcessorBase::FetchRisk::None: *os << "None"; break;
+    case ProcessorBase::FetchRisk::Branch: *os << "Branch"; break;
+    case ProcessorBase::FetchRisk::Jump: *os << "Jump"; break;
+    }
+}
+} // namespace Atlas
+
+using namespace Atlas;
+using namespace Atlas::test_support::run_pause;
+using namespace std::chrono_literals;
+
+namespace
+{
+/// a7 = 1 and a0 = 5 make an ecall print 5 and go on. Nothing after the
+/// flushing instruction reads a register another instruction writes, so no
+/// model needs padding there.
+std::string programWith(const std::string &flusher)
+{
+    return "addi a7, x0, 1\n"  // line 1
+           "addi a0, x0, 5\n"  // line 2
+           "addi x0, x0, 0\n"  // line 3
+           "addi x0, x0, 0\n"  // line 4
+           "addi x0, x0, 0\n"  // line 5
+           + flusher + "\n" +  // line 6
+           "addi x5, x0, 7\n"  // line 7
+           "addi x6, x0, 9\n"  // line 8
+           "addi x7, x0, 11\n"; // line 9
+}
+
+struct Pause
+{
+    bool                     ebreak{false};
+    uint64_t                 x5{0};
+    uint64_t                 retired{0};
+    ProcessorBase::FetchRisk risk{ProcessorBase::FetchRisk::None};
+};
+
+/// Runs `source` to the end with breakpoints on `lines`, resuming at every
+/// pause, and records each pause.
+template <typename VmType>
+std::vector<Pause> pausesOf(const std::string &source, const std::vector<uint64_t> &lines,
+                            uint64_t *x7 = nullptr)
+{
+    auto vm = load<VmType>(source);
+    vm->SetBreakpoints(lines);
+    std::vector<Pause> seen;
+    PauseCounter pauses(*vm,
+                        [&]()
+                        {
+                            seen.push_back({vm->EbreakRetiredPc().has_value(), vm->registers_.ReadGpr(5),
+                                            vm->instructions_retired_, vm->NextFetchRisk()});
+                            vm->RequestResume();
+                        });
+    testing::internal::CaptureStdout();
+    bool finished = false;
+    {
+        RunThread run(*vm);
+        finished = run.finishesWithin(5s);
+    }
+    testing::internal::GetCapturedStdout();
+    EXPECT_TRUE(finished) << "the run did not finish";
+    EXPECT_EQ(vm->registers_.ReadGpr(6), 9u);
+    if (x7)
+        *x7 = vm->registers_.ReadGpr(7);
+    return seen;
+}
+
+/// One pause, on the breakpoint at `line`, after the flushing instruction
+/// on line 6 retired: lines 1 to 6 are done, so not on a fetch its flush
+/// discards.
+template <typename VmType>
+void expectOneBreakpointPause(const std::string &flusher, uint64_t line)
+{
+    const std::vector<Pause> seen = pausesOf<VmType>(programWith(flusher), {line});
+    ASSERT_EQ(seen.size(), 1u) << flusher << ": the breakpoint on line " << line << " paused "
+                               << seen.size() << " times";
+    EXPECT_FALSE(seen[0].ebreak);
+    EXPECT_GE(seen[0].retired, 6u) << flusher << ": paused before it retired";
+    if (line == 7)
+        EXPECT_EQ(seen[0].x5, 0u) << "line 7 ran before its pause";
+    EXPECT_EQ(seen[0].risk, ProcessorBase::FetchRisk::None);
+}
+} // namespace
+
+template <typename VmType>
+class BreakpointAfterFlush : public ::testing::Test
+{
+};
+TYPED_TEST_SUITE(BreakpointAfterFlush, AllModels);
+
+TYPED_TEST(BreakpointAfterFlush, AfterAnEcallItPausesOnce)
+{
+    expectOneBreakpointPause<TypeParam>("ecall", 7);
+}
+
+TYPED_TEST(BreakpointAfterFlush, AfterACsrInstructionItPausesOnce)
+{
+    expectOneBreakpointPause<TypeParam>("csrrs x28, fcsr, x0", 7);
+}
+
+TYPED_TEST(BreakpointAfterFlush, AfterFenceIItPausesOnce)
+{
+    expectOneBreakpointPause<TypeParam>("fence.i", 7);
+}
+
+// Two after the flushing instruction: also fetched and discarded on a
+// pipeline.
+TYPED_TEST(BreakpointAfterFlush, TwoAfterAnEcallItPausesOnce)
+{
+    expectOneBreakpointPause<TypeParam>("ecall", 8);
+}
+
+// The ebreak's own pause leaves the run at line 7, so a breakpoint there
+// does not pause again: one pause, the ebreak's, on every model.
+TYPED_TEST(BreakpointAfterFlush, AfterAnEbreakOnlyTheEbreakPauses)
+{
+    const std::vector<Pause> seen = pausesOf<TypeParam>(programWith("ebreak"), {7});
+    ASSERT_EQ(seen.size(), 1u);
+    EXPECT_TRUE(seen[0].ebreak);
+    EXPECT_EQ(seen[0].x5, 0u);
+}
+
+// known_issues 168: the instruction after a taken branch or a jump is
+// fetched and flushed, never executed. rvss never reaches it; a pipeline
+// pauses on that fetch, and says why it may not stick.
+namespace
+{
+template <typename VmType>
+void expectWrongPathPause(const std::string &transfer, ProcessorBase::FetchRisk risk)
+{
+    const std::string source = transfer + "\n" +  // line 1
+                               "addi x5, x0, 7\n"  // line 2: never runs
+                               "addi x6, x0, 1\n"  // line 3: never runs
+                               "T:\n"              // line 4
+                               "addi x7, x0, 11\n" // line 5
+                               "addi x6, x0, 9\n"; // line 6
+    uint64_t x7 = 0;
+    const std::vector<Pause> seen = pausesOf<VmType>(source, {2}, &x7);
+    EXPECT_EQ(x7, 11u);
+    if constexpr (std::is_same_v<VmType, RVSSProcessor>)
+    {
+        EXPECT_TRUE(seen.empty());
+    }
+    else
+    {
+        ASSERT_EQ(seen.size(), 1u);
+        EXPECT_EQ(seen[0].risk, risk);
+        EXPECT_EQ(seen[0].x5, 0u);
+    }
+}
+} // namespace
+
+TYPED_TEST(BreakpointAfterFlush, BehindATakenBranchAPipelineSaysItMayBeFlushed)
+{
+    expectWrongPathPause<TypeParam>("beq x0, x0, T", ProcessorBase::FetchRisk::Branch);
+}
+
+TYPED_TEST(BreakpointAfterFlush, BehindAJumpAPipelineSaysItMayBeFlushed)
+{
+    expectWrongPathPause<TypeParam>("jal x0, T", ProcessorBase::FetchRisk::Jump);
+}

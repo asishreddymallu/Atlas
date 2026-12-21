@@ -340,9 +340,11 @@ class ProcessorBase : public QObject
     bool CheckBreakpoint(uint64_t address);
     /**@brief The run loop's breakpoint check, under breakpoints_mutex_: true
      * if `pc` has a breakpoint the run has not just paused at (it then
-     * records the pause). Leaving that PC re-arms it.
+     * records the pause). Leaving that PC re-arms it. `willBeRefetched`:
+     * an older instruction will flush this fetch and fetch it again, so
+     * only the refetch pauses (known_issues 165); the breakpoint stays armed.
      */
-    bool TakeBreakpointHit(uint64_t pc);
+    bool TakeBreakpointHit(uint64_t pc, bool willBeRefetched = false);
     /// The run paused at `pc` for another reason (an ebreak): a breakpoint
     /// there does not pause again until the PC has moved on.
     void SuppressBreakpointAt(uint64_t pc);
@@ -479,6 +481,21 @@ class ProcessorBase : public QObject
      * paused on the ebreak.
      */
     std::optional<uint64_t> EbreakRetiredPc() const;
+
+    /// What may still flush the instruction a pipeline is about to fetch.
+    enum class FetchRisk
+    {
+        None,   ///< nothing older redirects the fetch
+        Branch, ///< an older branch flushes it if taken
+        Jump,   ///< an older jump flushes it
+    };
+    /**@brief Asked at a pause before a fetch: whether the instruction at the
+     * PC, once fetched, may be flushed by an older branch or jump and so
+     * never run (known_issues 168). A pipeline pauses on a breakpoint when
+     * its instruction is fetched, before it can know. rvss runs one
+     * instruction at a time: None.
+     */
+    virtual FetchRisk NextFetchRisk() const { return FetchRisk::None; }
 
     /// RAII marker for a Run()/DebugRun() loop body.
     struct RunScope

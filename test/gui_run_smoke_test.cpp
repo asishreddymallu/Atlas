@@ -601,6 +601,47 @@ TEST_P(GuiRunSmoke, ARunPausesOnAnEbreakAndNamesItsLine)
     EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
 }
 
+// known_issues 168: on a pipeline, a breakpoint behind a taken branch pauses
+// when its instruction is fetched, though the branch then flushes it; rvss
+// never reaches it. The status says the instruction may be flushed.
+namespace
+{
+const char *kBranchOverProgram = ".text\n"
+                                 "    beq x0, x0, over\n" // line 2
+                                 "    addi t0, x0, 5\n"   // line 3: never runs
+                                 "over:\n"
+                                 "    addi t2, x0, 7\n"; // line 5
+}
+
+TEST_P(GuiRunSmoke, ABreakpointBehindATakenBranchSaysItMayBeFlushed)
+{
+    const QString risky = QStringLiteral("Paused at line 3 (fetched; may be flushed by the branch)");
+    Window w;
+    ASSERT_TRUE(w.ready());
+    ASSERT_NE(w.pause, nullptr) << "no Pause action";
+    w.use(typeNamed(GetParam()));
+    w.editor->setPlainText(QString::fromUtf8(kBranchOverProgram));
+    w.editor->setBreakpoints({3});
+    QApplication::processEvents();
+    QLabel *status = runStatus(w.window);
+    ASSERT_NE(status, nullptr);
+    w.run->trigger();
+    if (typeNamed(GetParam()) != ProcessorType::RVSS)
+    {
+        ASSERT_TRUE(waitUntil([&] { return w.pause->text() == "Resume"; }))
+            << "the run never paused on line 3";
+        spin(50);
+        EXPECT_EQ(status->text(), risky);
+        w.pause->trigger(); // Resume
+        EXPECT_NE(status->text(), risky) << "Resume left the pause status";
+    }
+    ASSERT_TRUE(waitUntil([&] { return w.debug->isEnabled() && w.run->text() == "Run"; }));
+    EXPECT_EQ(status->text(), "Program finished");
+    EXPECT_EQ(w.gpr(t0r), 0u) << "line 3 ran";
+    EXPECT_EQ(w.gpr(t2r), 7u);
+    EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
+}
+
 TEST_P(GuiRunSmoke, UndoIsNotOfferedWhileARunIsGoing)
 {
     // After a finished program Undo and Redo are offered (142). Starting the

@@ -220,3 +220,37 @@ TEST(CliSmoke, TheReplPausesOnABreakpointAndRunGoesOn)
         EXPECT_EQ(counts[1], QStringLiteral("3")) << vm << "\n" << r.out.toStdString();
     }
 }
+
+// known_issues 168: behind a jump, a pipeline pauses on a fetch the jump
+// flushes, and says so; rvss never reaches the line.
+TEST(CliSmoke, TheReplSaysABreakpointBehindAJumpMayBeFlushed)
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("jump.s"));
+    {
+        QFile file(path);
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        file.write("jal x0, over\n"     // line 1
+                   "addi x5, x0, 7\n"   // line 2: never runs
+                   "over:\n"            // line 3
+                   "addi x6, x0, 8\n"); // line 4
+    }
+    const QString risky =
+        QStringLiteral("Paused at line 2 (fetched; may be flushed by the jump); 'run' goes on");
+    for (const char *vm : {"rvss", "rv5-nh-nf", "rv5-h-nf", "rv5-nh-f", "rv5-h-f"})
+    {
+        const bool       pipeline = QByteArray(vm) != "rvss";
+        const QByteArray script   = "load " + path.toLocal8Bit() + " --vm " + vm +
+                                  "\nadd_breakpoint 2\nrun\n" + (pipeline ? "run\n" : "") +
+                                  "info\nexit\n";
+        const CliResult r = runCli({}, script);
+        ASSERT_TRUE(r.finished) << vm << "\n" << r.out.toStdString();
+        EXPECT_EQ(r.exitCode, 0) << vm << "\n" << r.out.toStdString();
+        EXPECT_EQ(r.out.count(risky), pipeline ? 1 : 0) << vm << "\n" << r.out.toStdString();
+        EXPECT_FALSE(r.out.contains(QStringLiteral("Paused at breakpoint")))
+            << vm << "\n" << r.out.toStdString();
+        // The jump and line 4 retired; line 2 never did.
+        EXPECT_EQ(retiredCounts(r.out), QStringList{QStringLiteral("2")})
+            << vm << "\n" << r.out.toStdString();
+    }
+}

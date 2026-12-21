@@ -361,12 +361,12 @@ void MainWindow::setRunStatus(const QString &text)
         m_runStatusLabel->setText(text);
 }
 
-void MainWindow::restoreRunStatusAfterEbreak()
+void MainWindow::restoreRunStatusAfterPause()
 {
-    if (m_runStatusBeforeEbreak.isEmpty())
+    if (m_runStatusBeforePause.isEmpty())
         return;
-    setRunStatus(m_runStatusBeforeEbreak);
-    m_runStatusBeforeEbreak.clear();
+    setRunStatus(m_runStatusBeforePause);
+    m_runStatusBeforePause.clear();
 }
 
 void MainWindow::updateProcessorStatusLabel()
@@ -528,7 +528,7 @@ void MainWindow::setUpExecutionActions()
                     m_stepAction->setDisabled(true);
                     m_undoAction->setDisabled(true);
                     m_redoAction->setDisabled(true);
-                    restoreRunStatusAfterEbreak();
+                    restoreRunStatusAfterPause();
                     m_processorManager->resume();
                 }
             });
@@ -545,12 +545,19 @@ void MainWindow::setUpExecutionActions()
                 m_redoAction->setEnabled(true);
                 // The same signal as a breakpoint's; an ebreak says so, in
                 // words no one mistakes for an editor breakpoint. Its line
-                // is marked "ebreak" by the editor highlight.
+                // is marked "ebreak" by the editor highlight. A breakpoint
+                // whose instruction an older branch or jump may flush says
+                // that (known_issues 168); any other leaves the status.
+                QString pauseStatus;
                 if (const std::optional<int> line = m_processorManager->ebreakLine())
+                    pauseStatus = QStringLiteral("Paused at ebreak (line %1)").arg(*line);
+                else
+                    pauseStatus = m_processorManager->breakpointPauseStatus();
+                if (!pauseStatus.isEmpty())
                 {
-                    if (m_runStatusBeforeEbreak.isEmpty() && m_runStatusLabel)
-                        m_runStatusBeforeEbreak = m_runStatusLabel->text();
-                    setRunStatus(QStringLiteral("Paused at ebreak (line %1)").arg(*line));
+                    if (m_runStatusBeforePause.isEmpty() && m_runStatusLabel)
+                        m_runStatusBeforePause = m_runStatusLabel->text();
+                    setRunStatus(pauseStatus);
                 }
             });
 
@@ -570,7 +577,7 @@ void MainWindow::setUpExecutionActions()
                     m_outputDock->requestInput();
                     return;
                 }
-                restoreRunStatusAfterEbreak();
+                restoreRunStatusAfterPause();
                 m_processorManager->step();
             });
     connect(m_undoAction, &QAction::triggered, this, [this]() { m_processorManager->undo(); });
@@ -1321,7 +1328,7 @@ void MainWindow::runFinishedSlot()
     if (m_outputDock)
         m_outputDock->endInput(); // a Stop ends a read's wait; close its line
 
-    m_runStatusBeforeEbreak.clear(); // replaced below, whatever it was
+    m_runStatusBeforePause.clear(); // replaced below, whatever it was
     // A program that ended keeps its final state (known_issues 142), and
     // Undo/Redo walk back and forth from it, however it was run.
     if (m_processorManager->programEnded())

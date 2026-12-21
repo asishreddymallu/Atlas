@@ -14,8 +14,11 @@ void RV5StageVM_Base::Run()
     while (!stop_requested_ && (program_counter_ < program_size_ || !is_pipeline_drained()))
     {
         // A breakpoint at a new PC pauses the run; the check holds the
-        // breakpoints' lock only for the lookup (known_issues 63).
-        if (TakeBreakpointHit(program_counter_))
+        // breakpoints' lock only for the lookup (known_issues 63). While an
+        // older ecall, ebreak, CSR instruction or fence.i is in flight, the
+        // fetch at the PC will be flushed and made again: only the refetch
+        // pauses, once, as on rvss (known_issues 165).
+        if (TakeBreakpointHit(program_counter_, nextFetchWillBeRefetched()))
         {
             pause_requested_ = true;
             emit processorPausedAtBreakpointSignal();
@@ -216,6 +219,43 @@ bool RV5StageVM_Base::jumpRedirectsNextStep() const
     // pipeline_execute() redirects for a JAL/JALR in ID/EX, unless
     // pipeline_memory() has already flushed ID/EX for a taken branch.
     return !branchRedirectsNextStep() && isJumpInstruction(id_ex_reg_.instruction);
+}
+
+bool RV5StageVM_Base::flushesAndRefetches(uint32_t instruction)
+{
+    // The writeback cases that call flush_younger_and_refetch().
+    return (instruction & 0b1111111) == 0b1110011 || instruction_set::isFenceI(instruction);
+}
+
+bool RV5StageVM_Base::nextFetchWillBeRefetched() const
+{
+    // A bubble (INVALID_PC, a NOP) flushes nothing.
+    const auto flushes = [](uint64_t pc, uint32_t instruction)
+    { return pc != INVALID_PC && flushesAndRefetches(instruction); };
+    return flushes(if_id_reg_.pc, if_id_reg_.instruction) ||
+           flushes(id_ex_reg_.pc, id_ex_reg_.instruction) ||
+           flushes(ex_mem_reg_.pc, ex_mem_reg_.instruction) ||
+           flushes(mem_wb_reg_.pc, mem_wb_reg_.instruction);
+}
+
+ProcessorBase::FetchRisk RV5StageVM_Base::NextFetchRisk() const
+{
+    // From the oldest, as the first to redirect flushes everything younger.
+    // A taken branch in EX/MEM redirects in the next step; a jump redirects
+    // as it leaves EX, so one in EX/MEM or later has redirected already.
+    if (branchRedirectsNextStep())
+        return FetchRisk::Branch;
+    const auto riskOf = [](uint64_t pc, uint32_t instruction)
+    {
+        if (pc == INVALID_PC)
+            return FetchRisk::None;
+        if (isJumpInstruction(instruction))
+            return FetchRisk::Jump;
+        return isBranchInstruction(instruction) ? FetchRisk::Branch : FetchRisk::None;
+    };
+    if (const FetchRisk risk = riskOf(id_ex_reg_.pc, id_ex_reg_.instruction); risk != FetchRisk::None)
+        return risk;
+    return riskOf(if_id_reg_.pc, if_id_reg_.instruction);
 }
 
 bool RV5StageVM_Base::hazardUnitWillStall(bool forwarding) const
