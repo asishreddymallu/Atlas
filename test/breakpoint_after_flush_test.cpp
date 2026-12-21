@@ -1,8 +1,9 @@
 /**
  * @file breakpoint_after_flush_test.cpp
  * @brief A breakpoint behind an instruction that flushes the pipeline pauses
- *        once, as on rvss (known_issues 165); a breakpoint fetched behind a
- *        branch or jump says it may be flushed (known_issues 168).
+ *        once, as on rvss (known_issues 165); a breakpoint fetched on the
+ *        path a branch or jump leaves says it may be flushed, and one on its
+ *        target does not (known_issues 168).
  *
  * The pipelines test a breakpoint when its instruction is about to be
  * fetched. An ecall, an ebreak, a CSR instruction and fence.i flush every
@@ -10,9 +11,13 @@
  * instruction fetched behind one is fetched twice, and the run paused on
  * both fetches. It now waits for the refetch.
  *
- * A branch or jump is different: what it flushes is never refetched, and
- * rvss never reaches it. A pipeline cannot know at the fetch, so it still
- * pauses there, and says the instruction may be flushed.
+ * Behind a branch or jump, a pipeline fetches the next lines before it knows
+ * where the run goes. It pauses on such a fetch and says the line may be
+ * flushed; rvss never reaches the line. A branch or jump target runs, so it
+ * is never said to be flushed. A step that takes a branch or jump fetches
+ * nothing at the PC, so the run does not test a breakpoint there: a target
+ * pauses at its own fetch, and a line skipped before it is fetched never
+ * pauses.
  */
 #include "run_pause_support.h"
 
@@ -157,17 +162,23 @@ TYPED_TEST(BreakpointAfterFlush, AfterAnEbreakOnlyTheEbreakPauses)
 // pauses on that fetch, and says why it may not stick.
 namespace
 {
-template <typename VmType>
-void expectWrongPathPause(const std::string &transfer, ProcessorBase::FetchRisk risk)
+/// `transfer` on line 1 skips lines 2 and 3, which never run, to line 5.
+std::string wrongPathSource(const std::string &transfer)
 {
-    const std::string source = transfer + "\n" +  // line 1
-                               "addi x5, x0, 7\n"  // line 2: never runs
-                               "addi x6, x0, 1\n"  // line 3: never runs
-                               "T:\n"              // line 4
-                               "addi x7, x0, 11\n" // line 5
-                               "addi x6, x0, 9\n"; // line 6
+    return transfer + "\n" +   // line 1
+           "addi x5, x0, 7\n"  // line 2: never runs
+           "addi x6, x0, 1\n"  // line 3: never runs
+           "T:\n"              // line 4
+           "addi x7, x0, 11\n" // line 5
+           "addi x6, x0, 9\n"; // line 6
+}
+
+template <typename VmType>
+void expectWrongPathPause(const std::string &transfer, ProcessorBase::FetchRisk risk,
+                          uint64_t line = 2)
+{
     uint64_t x7 = 0;
-    const std::vector<Pause> seen = pausesOf<VmType>(source, {2}, &x7);
+    const std::vector<Pause> seen = pausesOf<VmType>(wrongPathSource(transfer), {line}, &x7);
     EXPECT_EQ(x7, 11u);
     if constexpr (std::is_same_v<VmType, RVSSProcessor>)
     {
@@ -180,6 +191,32 @@ void expectWrongPathPause(const std::string &transfer, ProcessorBase::FetchRisk 
         EXPECT_EQ(seen[0].x5, 0u);
     }
 }
+
+/// A line the run skips before any model fetches it: no pause anywhere.
+template <typename VmType>
+void expectNoPause(const std::string &source, uint64_t line)
+{
+    uint64_t x7 = 0;
+    const std::vector<Pause> seen = pausesOf<VmType>(source, {line}, &x7);
+    EXPECT_EQ(x7, 11u);
+    EXPECT_TRUE(seen.empty()) << "line " << line << " paused " << seen.size() << " times";
+}
+
+/// The breakpoint on `line`, which writes x5 = 7, is on a branch or jump
+/// target, so it runs: one pause on every model, before it runs, and not
+/// said to be flushed. The skipped lines write x7 and never run.
+template <typename VmType>
+void expectOneTargetPause(const std::string &source, uint64_t line)
+{
+    uint64_t x7 = 0;
+    const std::vector<Pause> seen = pausesOf<VmType>(source, {line}, &x7);
+    EXPECT_EQ(x7, 0u) << "a skipped line ran";
+    ASSERT_EQ(seen.size(), 1u) << "the breakpoint on line " << line << " paused " << seen.size()
+                               << " times";
+    EXPECT_FALSE(seen[0].ebreak);
+    EXPECT_EQ(seen[0].x5, 0u) << "line " << line << " ran before its pause";
+    EXPECT_EQ(seen[0].risk, ProcessorBase::FetchRisk::None);
+}
 } // namespace
 
 TYPED_TEST(BreakpointAfterFlush, BehindATakenBranchAPipelineSaysItMayBeFlushed)
@@ -187,7 +224,57 @@ TYPED_TEST(BreakpointAfterFlush, BehindATakenBranchAPipelineSaysItMayBeFlushed)
     expectWrongPathPause<TypeParam>("beq x0, x0, T", ProcessorBase::FetchRisk::Branch);
 }
 
+// Two behind: fetched while the branch is in EX, before it is resolved. The
+// target lies past the line, so the line is on the path the branch leaves.
+TYPED_TEST(BreakpointAfterFlush, TwoBehindATakenBranchAPipelineSaysItMayBeFlushed)
+{
+    expectWrongPathPause<TypeParam>("beq x0, x0, T", ProcessorBase::FetchRisk::Branch, 3);
+}
+
 TYPED_TEST(BreakpointAfterFlush, BehindAJumpAPipelineSaysItMayBeFlushed)
 {
     expectWrongPathPause<TypeParam>("jal x0, T", ProcessorBase::FetchRisk::Jump);
+}
+
+// The jump redirects as it leaves EX, in the step that would fetch the line
+// two behind it: nothing fetches that line, so nothing pauses on it.
+TYPED_TEST(BreakpointAfterFlush, TwoBehindAJumpNoModelPauses)
+{
+    expectNoPause<TypeParam>(wrongPathSource("jal x0, T"), 3);
+}
+
+// The same three behind a taken branch, which redirects as it leaves MEM.
+TYPED_TEST(BreakpointAfterFlush, ThreeBehindATakenBranchNoModelPauses)
+{
+    expectNoPause<TypeParam>("beq x0, x0, T\n"   // line 1
+                             "addi x5, x0, 7\n"  // line 2: never runs
+                             "addi x5, x0, 8\n"  // line 3: never runs
+                             "addi x5, x0, 9\n"  // line 4: never runs
+                             "T:\n"              // line 5
+                             "addi x7, x0, 11\n" // line 6
+                             "addi x6, x0, 9\n", // line 7
+                             4);
+}
+
+// known_issues 168: a branch or jump target runs, so it is never said to
+// be flushed.
+TYPED_TEST(BreakpointAfterFlush, AJumpTargetPausesOnceAndIsNotSaidToBeFlushed)
+{
+    expectOneTargetPause<TypeParam>("jal x0, T\n"       // line 1
+                                    "addi x7, x0, 1\n"  // line 2: skipped
+                                    "T:\n"              // line 3
+                                    "addi x5, x0, 7\n"  // line 4
+                                    "addi x6, x0, 9\n", // line 5
+                                    4);
+}
+
+TYPED_TEST(BreakpointAfterFlush, ATakenBranchTargetPausesOnceAndIsNotSaidToBeFlushed)
+{
+    expectOneTargetPause<TypeParam>("beq x0, x0, T\n"   // line 1
+                                    "addi x7, x0, 1\n"  // line 2: skipped
+                                    "addi x7, x0, 2\n"  // line 3: skipped
+                                    "T:\n"              // line 4
+                                    "addi x5, x0, 7\n"  // line 5
+                                    "addi x6, x0, 9\n", // line 6
+                                    5);
 }

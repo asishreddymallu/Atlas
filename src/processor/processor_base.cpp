@@ -427,7 +427,7 @@ auto sign_extend = [](uint32_t value, unsigned int bits) -> int32_t
     return (value ^ mask) - mask;
 };
 
-int32_t ProcessorBase::ImmGenerator(uint32_t instruction)
+int32_t ProcessorBase::ImmGenerator(uint32_t instruction) const
 {
     int32_t imm = 0;
     uint8_t opcode = instruction & 0b1111111;

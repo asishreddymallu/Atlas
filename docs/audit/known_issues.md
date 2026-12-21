@@ -6994,11 +6994,30 @@ Since Phase 1c the window's run status and the `atlas-cli` REPL say so for such 
 `Paused at line N (fetched; may be flushed by the branch)`, or `... by the jump`
 (`ProcessorBase::NextFetchRisk()`, `ProcessorManager::breakpointPauseStatus()`). It says
 "may": a branch not yet resolved may not be taken. Any other breakpoint pause reads as
-before. Tests: `BreakpointAfterFlush.BehindATakenBranchAPipelineSaysItMayBeFlushed` and
-`BreakpointAfterFlush.BehindAJumpAPipelineSaysItMayBeFlushed` (all five models),
-`GuiRunSmoke.ABreakpointBehindATakenBranchSaysItMayBeFlushed` and
-`CliSmoke.TheReplSaysABreakpointBehindAJumpMayBeFlushed`. Fix idea: test a breakpoint when
-its instruction reaches ID or retires, not when it is fetched.
+before.
+
+Until the PR #3 review the pause also said "may be flushed" on a branch or jump target,
+which runs. Measured at `47e08ae`: a breakpoint on the target of a `jal x0, T` that skips
+one line, or of a taken `beq` that skips two, paused once on every pipeline, said the line
+may be flushed, and the line then ran. That pause came before the step that takes the
+branch or jump. That step redirects the PC and fetches nothing, and the PC was the target.
+Now the run does not test a breakpoint before such a step
+(`RV5StageVM_Base::fetchRedirectsNextStep()`): a target pauses at its own fetch, and a
+line skipped before it is fetched no longer pauses at all, as on rvss. At `47e08ae` a
+breakpoint two lines behind a jump, or three behind a taken branch, paused once, and one
+three lines past a loop's backward branch paused on every pass. `NextFetchRisk()` also
+follows targets: a branch or jump whose target lies past it and no further than the PC
+goes on to the PC whether it is taken or not, so that pause reads as any other. A `jalr`'s
+target needs a register, so a line fetched behind a `jalr` is always said to be risky. A
+breakpoint on the line after a `call` pauses twice on a pipeline: when that line is
+fetched behind the call, where it says it may be flushed, and when the function returns
+to it, where it reads as any other. Tests: `BreakpointAfterFlush.*` (all five models:
+behind a taken branch, two behind it, behind a jump; no pause two behind a jump or three
+behind a taken branch; one plain pause on the target of a jump and of a taken branch),
+`GuiRunSmoke.ABreakpointBehindATakenBranchSaysItMayBeFlushed`,
+`CliSmoke.TheReplSaysABreakpointBehindAJumpMayBeFlushed` and
+`CliSmoke.TheReplPausesOnceAtAJumpTarget`. Fix idea: test a breakpoint when its
+instruction reaches ID or retires, not when it is fetched.
 
 ---
 

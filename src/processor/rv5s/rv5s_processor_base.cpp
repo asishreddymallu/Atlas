@@ -5,6 +5,7 @@
 #include "processor/rv5s/rv5s_forwarding.h"
 #include <algorithm>
 #include <thread>
+#include <utility>
 
 namespace Atlas
 {
@@ -18,7 +19,14 @@ void RV5StageVM_Base::Run()
         // older ecall, ebreak, CSR instruction or fence.i is in flight, the
         // fetch at the PC will be flushed and made again: only the refetch
         // pauses, once, as on rvss (known_issues 165).
-        if (TakeBreakpointHit(program_counter_, nextFetchWillBeRefetched()))
+        // A step that takes a branch or jump fetches nothing at the PC, so
+        // there is no check: a target pauses at its own fetch, and a line
+        // skipped before it is fetched never pauses (168). No check also
+        // leaves the last pause armed: a target first fetched behind its
+        // own branch, and paused on there, is not paused on again when the
+        // branch flushes that fetch and the target is fetched once more.
+        if (!fetchRedirectsNextStep() &&
+            TakeBreakpointHit(program_counter_, nextFetchWillBeRefetched()))
         {
             pause_requested_ = true;
             emit processorPausedAtBreakpointSignal();
@@ -221,6 +229,11 @@ bool RV5StageVM_Base::jumpRedirectsNextStep() const
     return !branchRedirectsNextStep() && isJumpInstruction(id_ex_reg_.instruction);
 }
 
+bool RV5StageVM_Base::fetchRedirectsNextStep() const
+{
+    return branchRedirectsNextStep() || jumpRedirectsNextStep();
+}
+
 bool RV5StageVM_Base::flushesAndRefetches(uint32_t instruction)
 {
     // The writeback cases that call flush_younger_and_refetch().
@@ -240,22 +253,42 @@ bool RV5StageVM_Base::nextFetchWillBeRefetched() const
 
 ProcessorBase::FetchRisk RV5StageVM_Base::NextFetchRisk() const
 {
-    // From the oldest, as the first to redirect flushes everything younger.
-    // A taken branch in EX/MEM redirects in the next step; a jump redirects
-    // as it leaves EX, so one in EX/MEM or later has redirected already.
+    // From the oldest, as the first to leave the path flushes everything
+    // younger. A taken branch in EX/MEM redirects in the next step; a jump
+    // redirects as it leaves EX, so one in EX/MEM or later has redirected
+    // already. A branch or jump whose target lies past it and no further
+    // than the PC goes on to the PC, taken or not, so the instruction there
+    // runs: a target is never said to be flushed (168). A JALR's target
+    // needs a register, so a JALR is always a risk.
+    const uint64_t pc      = program_counter_;
+    const auto     reaches = [pc](uint64_t from, uint64_t target)
+    { return from < target && target <= pc; };
+    uint64_t pathStart = 0; // a taken branch or jump skips younger ones below it
     if (branchRedirectsNextStep())
-        return FetchRisk::Branch;
-    const auto riskOf = [](uint64_t pc, uint32_t instruction)
     {
-        if (pc == INVALID_PC)
-            return FetchRisk::None;
-        if (isJumpInstruction(instruction))
-            return FetchRisk::Jump;
-        return isBranchInstruction(instruction) ? FetchRisk::Branch : FetchRisk::None;
-    };
-    if (const FetchRisk risk = riskOf(id_ex_reg_.pc, id_ex_reg_.instruction); risk != FetchRisk::None)
-        return risk;
-    return riskOf(if_id_reg_.pc, if_id_reg_.instruction);
+        if (!reaches(ex_mem_reg_.pc, ex_mem_reg_.branch_target_pc))
+            return FetchRisk::Branch;
+        pathStart = ex_mem_reg_.branch_target_pc;
+    }
+    for (const auto &[from, instruction] : {std::pair{id_ex_reg_.pc, id_ex_reg_.instruction},
+                                            std::pair{if_id_reg_.pc, if_id_reg_.instruction}})
+    {
+        const bool jump = isJumpInstruction(instruction);
+        if (from == INVALID_PC || from < pathStart || (!jump && !isBranchInstruction(instruction)))
+            continue;
+        const FetchRisk risk = jump ? FetchRisk::Jump : FetchRisk::Branch;
+        if ((instruction & 0b1111111) == 0b1100111) // JALR
+            return risk;
+        const auto offset = static_cast<int64_t>(ImmGenerator(instruction));
+        const uint64_t target = from + static_cast<uint64_t>(offset);
+        if (!reaches(from, target))
+            return risk;
+        if (jump) // a JAL always goes: the lines it skips are flushed
+            pathStart = target;
+        // A branch not yet resolved goes on to the PC either way, so every
+        // younger one stays on a path that may run.
+    }
+    return FetchRisk::None;
 }
 
 bool RV5StageVM_Base::hazardUnitWillStall(bool forwarding) const

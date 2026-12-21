@@ -254,3 +254,33 @@ TEST(CliSmoke, TheReplSaysABreakpointBehindAJumpMayBeFlushed)
             << vm << "\n" << r.out.toStdString();
     }
 }
+
+// known_issues 168: the jump's target runs, so every model pauses there
+// once, as at any breakpoint, and no pause says it may be flushed.
+TEST(CliSmoke, TheReplPausesOnceAtAJumpTarget)
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("jump.s"));
+    {
+        QFile file(path);
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        file.write("jal x0, over\n"     // line 1
+                   "addi x5, x0, 7\n"   // line 2: never runs
+                   "over:\n"            // line 3
+                   "addi x6, x0, 8\n"); // line 4
+    }
+    const QString plain = QStringLiteral("Paused at breakpoint (line 4); 'run' goes on");
+    for (const char *vm : {"rvss", "rv5-nh-nf", "rv5-h-nf", "rv5-nh-f", "rv5-h-f"})
+    {
+        const QByteArray script = "load " + path.toLocal8Bit() + " --vm " + vm +
+                                  "\nadd_breakpoint 4\nrun\nrun\ninfo\nexit\n";
+        const CliResult r = runCli({}, script);
+        ASSERT_TRUE(r.finished) << vm << "\n" << r.out.toStdString();
+        EXPECT_EQ(r.exitCode, 0) << vm << "\n" << r.out.toStdString();
+        EXPECT_EQ(r.out.count(plain), 1) << vm << "\n" << r.out.toStdString();
+        EXPECT_FALSE(r.out.contains(QStringLiteral("may be flushed")))
+            << vm << "\n" << r.out.toStdString();
+        EXPECT_EQ(retiredCounts(r.out), QStringList{QStringLiteral("2")})
+            << vm << "\n" << r.out.toStdString();
+    }
+}

@@ -330,7 +330,7 @@ class ProcessorBase : public QObject
     uint64_t GetProgramCounter() const;
     void UpdateProgramCounter(int64_t value);
 
-    int32_t ImmGenerator(uint32_t instruction);
+    int32_t ImmGenerator(uint32_t instruction) const;
 
     /**@brief Sets the breakpoints vector
      */
@@ -485,15 +485,16 @@ class ProcessorBase : public QObject
     /// What may still flush the instruction a pipeline is about to fetch.
     enum class FetchRisk
     {
-        None,   ///< nothing older redirects the fetch
-        Branch, ///< an older branch flushes it if taken
-        Jump,   ///< an older jump flushes it
+        None,   ///< it runs: nothing older takes the run elsewhere
+        Branch, ///< an older branch takes the run elsewhere if taken
+        Jump,   ///< an older jump takes the run elsewhere
     };
     /**@brief Asked at a pause before a fetch: whether the instruction at the
      * PC, once fetched, may be flushed by an older branch or jump and so
      * never run (known_issues 168). A pipeline pauses on a breakpoint when
-     * its instruction is fetched, before it can know. rvss runs one
-     * instruction at a time: None.
+     * its instruction is fetched, before it can know. A branch or jump
+     * whose target is the PC, or leads on to it, takes the run there either
+     * way: None. rvss runs one instruction at a time: None.
      */
     virtual FetchRisk NextFetchRisk() const { return FetchRisk::None; }
 
