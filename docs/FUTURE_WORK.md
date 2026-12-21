@@ -108,7 +108,7 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 | 92 | A rewritten `.ui` file can be skipped by the next incremental build. The workaround is a second build. |
 | 118 | The out-of-tree livesweep and modelsweep gates cannot see flags or cycles. Those gates were not imported into `verification/`. |
 | 134 | `examples/cache_test_simple.asm` never ends: it closes on a self-loop, kept in place by request. |
-| 150 | The GUI tests flake under `ctest -j`, because they share `test/vm_state/temp.asm`. Run the suite serially. |
+| 169 | A test process can leave its settings sandbox behind in the temporary directory: one theme test does, once per suite run (minor). |
 
 ## Not listed, and why
 

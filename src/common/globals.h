@@ -25,6 +25,15 @@ extern std::filesystem::path vm_state_dump_file_path;
 extern std::filesystem::path custom_pseudo_instructions_file_path;
 // extern std::string output_file;
 
+/**
+ * @brief Points invokation_path at `root` and every path above at
+ * `root`/vm_state. They start at the working directory (on macOS,
+ * Application Support/Atlas). The test binary gives each process its own
+ * root, so tests run in parallel never share vm_state/ (known_issues 150).
+ * Creates nothing: setupVmStateDirectory() does.
+ */
+void setStateRoot(const std::filesystem::path &root);
+
 extern bool verbose_errors_print;
 extern bool verbose_warnings;
 extern bool vm_as_backend;

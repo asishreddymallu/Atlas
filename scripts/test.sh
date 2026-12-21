@@ -7,7 +7,9 @@ cd "${REPO_ROOT}"
 cmake -S . -B build-tests -G Ninja -DENABLE_TESTS=ON > /dev/null
 cmake --build build-tests > /dev/null
 
-TEST_OUTPUT="$(ctest --test-dir build-tests 2>&1)" || true
+# Eight at a time: each test process has its own vm_state/ and temporary
+# directory (known_issues 150, docs/TESTING.md).
+TEST_OUTPUT="$(ctest --test-dir build-tests -j 8 2>&1)" || true
 
 if [[ "${TEST_OUTPUT}" =~ ([0-9]+)%\ tests\ passed,\ ([0-9]+)\ tests\ failed\ out\ of\ ([0-9]+) ]]; then
     FAILED="${BASH_REMATCH[2]}"

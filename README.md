@@ -103,7 +103,7 @@ Write or open a `.s` file in the Editor tab and press **Run** (or **Debug Run**,
 cmake --preset linux-test && cmake --build --preset linux-test && ctest --preset linux-test
 ```
 
-There are 4,633 tests, all passing; a serial run takes about 14 minutes. **Run them serially, never `ctest -j`**: the GUI tests share a scratch file. See [docs/TESTING.md](docs/TESTING.md).
+There are 4,633 tests, all passing. `scripts/test.sh` runs them 8 at a time, in about 2 minutes (a serial run takes about 14). See [docs/TESTING.md](docs/TESTING.md).
 
 ## Command line
 

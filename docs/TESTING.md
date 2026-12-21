@@ -31,15 +31,19 @@ ctest --preset test-only
 
 This builds and runs `atlas_test` only — the fast path for everyday local test runs.
 
-## Run ctest serially
+## Run ctest in parallel
 
-Run the suite one test at a time (plain `ctest`, no `-j`). The suite has 4,633 tests and
-takes about 14 minutes serially (824 s on fix/runtime); all of them pass.
+`ctest --test-dir build-tests -j 8` runs the whole suite in about 2 minutes (107 s on
+fix/tests, a 24-thread machine), against about 14 minutes serially (813 s). Serial `ctest`
+still works. `scripts/test.sh` and the `linux-test` preset run 8 at a time.
 
-Under `ctest -j` the GUI tests flake (`Pipelines/TimingGridGui.*`, `Models/TimingGridJump.*` and the other GUI suites).
-Every test process runs in `test/` and shares `test/vm_state/temp.asm`: a Run writes the
-editor's text there and assembles it back, so another process's program can land in between
-(known_issues 150). Serial runs are clean.
+ctest runs every test as its own process, in `test/`. `test_main.cpp` gives each process its
+own `vm_state/` (the editor's program in `temp.asm`, the dumps, `config.ini`) and its own
+temporary directory, inside the settings sandbox it creates and removes
+(`globals::setStateRoot()`, and `TMPDIR`). Before that, every process shared `test/vm_state/`:
+under `-j`, one process could rewrite `temp.asm` between another's write and its read, and the
+GUI tests failed at random, 2 or 3 a run (known_issues 150). `TestIsolation.*` checks the
+per-process directories.
 
 ## Running tests (with coverage)
 

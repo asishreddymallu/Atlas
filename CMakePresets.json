@@ -209,14 +209,14 @@
         },
         {
             "name": "linux-test",
-            "displayName": "Linux Test (serial)",
-            "description": "Serial on purpose: the GUI tests share test/vm_state/temp.asm and flake in parallel (docs/TESTING.md).",
+            "displayName": "Linux Test",
+            "description": "Eight tests at a time: each test process has its own vm_state/ and temporary directory (known_issues 150, docs/TESTING.md).",
             "configurePreset": "linux-test",
             "output": {
                 "outputOnFailure": true
             },
             "execution": {
-                "jobs": 1
+                "jobs": 8
             }
         }
     ]

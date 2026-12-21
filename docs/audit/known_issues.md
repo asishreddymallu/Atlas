@@ -6481,9 +6481,39 @@ Earlier runs leave `test/vm_state/` behind, which hid it.
 calls `setupVmStateDirectory()` before it creates the first processor.
 Checked with the folder moved aside and in place.
 
-## 150. The GUI tests flake under `ctest -j`: they share `test/vm_state/temp.asm`
+## 150. FIXED: The GUI tests flake under `ctest -j`: they share `test/vm_state/temp.asm`
 
-**Open.** Every test process runs with working directory `test/`, and
+**Fixed in Phase 1c** (`fix(tests): each test process has its own vm_state and temporary
+directory`). `globals::setStateRoot()` (`src/common/globals.cpp`) sets `invokation_path` and
+every `vm_state/` path from one root, in one place. They still start at the working
+directory, so the app is unchanged (**64**). `test/test_main.cpp` gives each test process its
+own root and its own `TMPDIR`, inside the settings sandbox it already made per process. It
+also makes `vm_state/` there before any test runs, as `test/vm_state/` already existed: many
+tests assemble without making it, and the assembler writes its error dump there. A first try
+without that failed 174 tests (`Unable to open file: .../vm_state/errors_dump.json`). The
+temporary directory also covers five test files that wrote fixed names under `/tmp`
+(`atlas_map_errors.json`, `atlas_nav_errors.json`, `atlas_pe_*.s`, `atlas_*_errors.json`,
+`atlas_stream_parse_error_test.s`), which were shared the same way.
+
+Measured on a 24-thread machine:
+- **Before**, `ctest -j 8` three times on `main`: 3, 3 and 2 failures, 121 to 136 s each.
+  The failures were `GuiRunSmoke.EveryProgramRunsToTheEndWithTheRightRegisters` (nh_nf, h_f),
+  `GuiRunSmoke.SteppedToTheEndTheWindowKeepsTheFinalState` (nh_nf),
+  `TimingGridGui.TheGridIsTheHandDrawnDiagram/2`,
+  `CacheLabExpected.MeasuredInTheCacheTab` (dm1024 matmul_jik, stride_16), and
+  `ResetRace.AfterStopTheProcessorIsInTheResetState` twice, with
+  `Failed to parse file: .../test/vm_state/temp.asm`.
+- **After**, three runs in a row: 4,643/4,643 each, in 107, 108 and 107 s. Serially, 4,643/4,643
+  in 769 s. `test/vm_state/temp.asm` was not written during those runs, and no `/tmp/atlas_*`
+  file appeared.
+
+Tests: `TestIsolation.*` (`test/test_isolation_test.cpp`). Before the fix, three of its four
+tests failed: the two that check the directories are the process's own, and
+`TheVmStateDirectoryExistsBeforeAnyTestRuns`, against the first try. `scripts/test.sh` and the
+`linux-test` preset now run 8 at a time (`docs/TESTING.md`). A test process can still leave an
+empty sandbox behind (**169**). The text below is the original finding.
+
+**Was open.** Every test process runs with working directory `test/`, and
 `invokation_path` is the working directory, so all of them share
 `test/vm_state/`. A Run in the window writes the editor's text to
 `temp.asm` and assembles it back (`main_window.cpp`, around line 1039);
@@ -6864,3 +6894,22 @@ is blocked inside `run`. Measured on `fix/runtime`, rvss: `load`,
 hangs until killed. An `ebreak` does not hang, because the CLI goes on
 past it (`ContinuePastEbreaks`). Fix idea: print the breakpoint and return
 to the prompt, so that `run` or `step` continues from there.
+
+---
+
+## 169. A test process can leave its settings sandbox behind in the temporary directory
+
+**Open, minor; found in Phase 1c (`fix/tests`).** `test/test_main.cpp` gives each test
+process a sandbox, `atlas-test-XXXXXX` in the system temporary directory, and removes it
+when `main()` returns. `ThemeCatalogue.ThemesAreListedDarkThenLightByName` leaves it
+behind, holding only `config/Atlas/Atlas.conf` with `[theme] id=zed-theme`: one directory
+per suite run. `ThemeManager::installTheme()` saves each theme it installs through
+`AppSettings`, a static singleton holding a `QSettings`. The test never returns to the
+event loop, so the last save (`zed-theme`, the last theme file by name) is still pending
+when `main()` returns. `QSettings` writes pending changes when it is destroyed, at static
+destruction, after the sandbox is gone, so it makes the directory again. This predates
+Phase 1c: the sandboxes of earlier runs, then named `atlas-test-config-XXXXXX`, hold the
+same file. A test process that is killed or crashes also leaves its sandbox, with the
+seeded `Atlas.conf` in it, as nothing runs to remove it. No test reads a sandbox it did
+not make, so runs are not affected. Fix idea: flush `AppSettings` (a `sync()`) in
+`test_main` before the sandbox goes.
