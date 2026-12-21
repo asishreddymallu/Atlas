@@ -146,7 +146,7 @@ Recorded because they changed reported columns on directive lines.
 
 ---
 
-## 8. A custom pseudo-instruction is silently skipped when its expansion, or a use of it, has ", "
+## 8. FIXED: A custom pseudo-instruction is silently skipped when its expansion, or a use of it, has ", "
 
 - **Where**: `src/custom_pseudo_manager/custom_pseudo_manager.cpp`, the
   expansion loop in `expandPseudoInstruction` (the `badExpansion` guard).
@@ -172,9 +172,10 @@ Recorded because they changed reported columns on directive lines.
   which expands to `addi sp, sp, -8` / `sd t0, 0(sp)` as intended - note that
   the generator re-emits operands joined with `", "`, the very spacing it
   refuses to accept as input.
-- **Status**: not fixed. The guard is meant to reject genuinely malformed
-  templates such as consecutive commas; it should trim pieces before testing
-  for emptiness rather than treating a trailing comma as malformed.
+- **Status**: FIXED in Phase 1c (`fix(pseudo): a custom pseudo-instruction
+  written with ", " expands`). Before that it was open: the guard is meant to
+  reject genuinely malformed templates such as consecutive commas, and it
+  treated a trailing comma as malformed.
 - **The use has the same defect (Phase 1c).** The argument loop
   (`badArgs`) splits the use on whitespace and then each piece on `,` with
   `Qt::KeepEmptyParts`. So `x3,` gives `["x3", ""]`, the empty piece counts
@@ -188,9 +189,40 @@ Recorded because they changed reported columns on directive lines.
   | `myadd x3, x4` | `myadd x3, x4`, unchanged |
 
   This is why the two `CustomPseudoManagerTest` tests disabled for a
-  namespace typo still fail once the typo is fixed. Their expected strings
-  also have no commas, while the expander joins operands with `", "`. They
-  stay disabled until this is decided (`docs/audit/disabled_tests.md`).
+  namespace typo still failed once the typo was fixed. Their expected
+  strings also had no commas, while the expander joins operands with `", "`.
+- **The Add dialog had it too.** `parse()` splits a typed template the
+  same way, so saving `add x10, r1, r2` failed with "Invalid expansion:
+  empty operand (consecutive commas?)".
+- **Fixed in Phase 1c.** One helper, `appendOperands()`, now splits every
+  operand list: the use's arguments, the saved template, and the template
+  `parse()` reads from the dialog. A comma that ends a token leaves an
+  empty last piece, which is dropped. Any other empty piece is a missing
+  operand: a real double comma. A double comma is now refused in every
+  case:
+  - the use is left as written even when the arguments still number
+    right (`myadd x3,x4,,` used to expand);
+  - a bad template line leaves the use as one line, where the earlier
+    template lines used to be expanded in front of it.
+
+  | | before | after |
+  |---|---|---|
+  | `myadd x3, x4` | unchanged | `add x10, x3, x4` |
+  | `push t0`, with the template above | unchanged | `addi sp, sp, -8` / `sd t0, 0(sp)` |
+  | dialog template `add x10, r1, r2` | refused | saved |
+  | `myadd x3,,x4` | unchanged | unchanged |
+  | `myadd x3,x4,,` | `add x10, x3, x4` | unchanged |
+  | template `add x10 r1 r2` / `add x11,,r1 r2` | `add x10, x3, x4` / `myadd x3 x4` | `myadd x3 x4` |
+
+  `test/pseudo_inst_test.cpp`: the two tests re-enabled with the `", "`
+  strings, plus `RejectsADoubleCommaBetweenArguments`,
+  `AcceptsATemplateWrittenWithCommaSpace`,
+  `ExpandsASavedTemplateWrittenWithCommaSpace` and
+  `RejectsADoubleCommaInATemplate`. Before the fix every one of these
+  failed, except two checks in `RejectsADoubleCommaBetweenArguments`:
+  `myadd x3,,x4`, and `myadd x3, x4,,`, which passed only because `x3,`
+  already failed. A comma with a space before it (`x3 , x4`) still leaves
+  an empty first piece, so it is refused, as it was before.
 
 ---
 

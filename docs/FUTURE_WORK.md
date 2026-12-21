@@ -17,7 +17,6 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 | 4 | A syntax error underlines the mnemonic, not the operand at fault. |
 | 5 | Six errors from the second resolution pass report no column. |
 | 6 | Columns count bytes, not characters, so a non-ASCII character shifts every later column. |
-| 8 | A custom pseudo-instruction is silently skipped when its expansion, or a use of it, has ", ". |
 | 59 | A label named like a register cannot be referenced. (The "Could not open the file" message is fixed.) |
 | 71 | A single-precision value is zero-extended in an f register, not NaN-boxed. |
 | 77 | `li` of a large constant is a dependent chain that the no-hazard pipelines run without stalling. |
