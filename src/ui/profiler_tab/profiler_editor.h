@@ -59,7 +59,6 @@ private:
     std::map<int, instruction_set::InstructionType> m_lineTypes; ///< the same, as types
     int m_maxExecutionCount = 0; // to determine the color intensity for heatmap
     //LineStatsModel *m_lineStatsModel = nullptr; // model to hold line stats data
-    QColor heatColor(int hitCount) const; // Helper function to determine color based on hit count
     QColor heatBackgroundColor(
         int hitCount) const; // Helper function to determine background color based on hit count
 };

@@ -69,7 +69,6 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 
 | # | Open item |
 | --- | --- |
-| 1 | `ProfilerEditor::heatColor()` is dead code. |
 | 12 | "Custom policy..." is not on the Cache ribbon page; it is reached only through the replacement-policy combo. |
 | 24 | The Output (disassembly) pane has no Find. |
 | 27 | The find-match highlight lowers the contrast of muted syntax colours, such as comments. |

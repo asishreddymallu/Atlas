@@ -5,7 +5,12 @@ evidence. Nothing here is a guess; each entry names the lines it was read from.
 
 ---
 
-## 1. `ProfilerEditor::heatColor()` is dead code
+## 1. FIXED: `ProfilerEditor::heatColor()` is dead code
+
+**Fixed in Phase 2 (`chore/phase2`):** `heatColor()` and its declaration are
+deleted, and so is the second copy of the guard in `heatBackgroundColor()`.
+Nothing called it, so nothing on screen changes. The text below is the
+original finding.
 
 - **Where**: `src/ui/profiler_tab/profiler_editor.cpp:77-90`, declared at
   `profiler_editor.h:48`.
