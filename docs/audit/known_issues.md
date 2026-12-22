@@ -7248,3 +7248,20 @@ and no line was marked. On a
 pipeline the PC is the fetch PC, several instructions past the one in MEM. Fix idea: have
 the processor record the PC of the instruction that threw (as `NoteEbreakRetired()` does for
 an ebreak) and name its line.
+
+---
+
+## 178. FIXED (Phase 2): The timing grid wrote loads and stores in a form the assembler rejects
+
+**Fixed in Phase 2 (`chore/phase2`).** The timing grid's row labels, the trace JSON's
+`"disassembly"` (`traceDisassembly()`, `trace_json.cpp`) and the editor's Disassembly view
+(`DumpDisasssembly()`, `utils.cpp`) print the assembler's intermediate code with `ICUnit`'s
+`operator<<` (`code_generator.h`). It wrote the fields in storage order: rd, rs1, rs2, imm.
+A store came out base register first, `sw x2, 0(x1)` as `sw x1, x2, 0`, and a load as
+`lw x3, x1, 0`, as did `jalr` and the FP loads and stores. The assembler accepts none of
+these, and the datapath's stage labels (`instruction_set::disassemble()`) already showed
+`sw x2, 0(x1)`, so one instruction read two ways in the same window. `operator<<` now lives
+in `code_generator.cpp`. An instruction whose first syntax in `instruction_syntax_map` is
+`reg, imm(base)` prints that way; every other form is unchanged. Tests:
+`test/load_store_disassembly_test.cpp` (`LoadStoreDisassembly.*`), which also checks the
+text against `disassemble()` for each load, store and `jalr`.

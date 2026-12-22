@@ -41,6 +41,9 @@ continuous integration, and repository hygiene. Pull requests
   - `li` accepts -2^63 to 2^64 - 1 and reports anything else as out of range;
     a literal past 64 bits no longer escapes as a bare "stoull" (2).
   - A custom pseudo-instruction written with `", "` expands (8).
+  - The timing grid, the trace JSON and the Disassembly view show loads,
+    stores and `jalr` as written, `lw x3, 0(x1)` and `sw x2, 0(x1)`, as the
+    datapath does; they showed `lw x3, x1, 0` and `sw x1, x2, 0` (178).
 - Processors and caches:
   - `fence.i` makes stores to code visible: it writes the L1 data cache back,
     invalidates the instruction cache, and flushes and refetches the
@@ -69,7 +72,7 @@ continuous integration, and repository hygiene. Pull requests
   "layoutWidget already in use" warning.
 
 ### Changed
-- The test suite went from 4,363 to 4,779 tests, all passing, none disabled.
+- The test suite went from 4,363 to 4,785 tests, all passing, none disabled.
   Each test process has its own state and temporary directories, so
   `scripts/test.sh` runs them 8 at a time: about 2 minutes instead of about
   14 (150).

@@ -14,6 +14,63 @@
 
 namespace Atlas
 {
+namespace
+{
+/// True for an instruction written `op reg, imm(base)`: the loads, the
+/// stores and jalr, whose first syntax is the offset-and-base one.
+bool writtenWithOffsetAndBase(const std::string &opcode)
+{
+    using instruction_set::SyntaxType;
+    const auto it = instruction_set::instruction_syntax_map.find(opcode);
+    if (it == instruction_set::instruction_syntax_map.end() || it->second.empty())
+        return false;
+    const SyntaxType syntax = it->second.front();
+    return syntax == SyntaxType::O_GPR_C_I_LP_GPR_RP || syntax == SyntaxType::O_FPR_C_I_LP_GPR_RP;
+}
+
+void printOperands(std::ostream &os, const ICUnit &unit)
+{
+    if (writtenWithOffsetAndBase(unit.opcode.data()))
+    {
+        // A load or jalr names rd; a store, the register it stores (rs2).
+        const char *reg = unit.rd[0] != '\0' ? unit.rd.data() : unit.rs2.data();
+        os << ' ' << reg << ", " << (unit.imm[0] != '\0' ? unit.imm.data() : "0") << '('
+           << unit.rs1.data() << ')';
+        return;
+    }
+    bool first = true;
+    const auto emit = [&os, &first](const char *field)
+    {
+        if (field[0] == '\0')
+            return;
+        os << (first ? " " : ", ") << field;
+        first = false;
+    };
+    emit(unit.rd.data());
+    emit(unit.rs1.data());
+    emit(unit.rs2.data());
+    emit(unit.rs3.data());
+    emit(unit.imm.data());
+}
+} // namespace
+
+std::ostream &operator<<(std::ostream &os, const ICUnit &unit)
+{
+    os << unit.opcode.data();
+    printOperands(os, unit);
+    if (unit.csr != 0)
+    {
+        const std::ios_base::fmtflags flags(os.flags());
+        os << " csr=0x" << std::hex << unit.csr;
+        os.flags(flags);
+    }
+    if (unit.rm != 0)
+        os << " rm=" << static_cast<int>(unit.rm);
+    if (!unit.label.empty())
+        os << " <" << unit.label << '>';
+    return os;
+}
+
 std::vector<std::string>
 printIntermediateCode(const std::vector<std::pair<ICUnit, bool>> &IntermediateCode)
 {
