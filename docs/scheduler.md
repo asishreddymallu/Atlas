@@ -1,6 +1,6 @@
 # Suggest reordering
 
-Reordering scheduler by Nandan Nihal (CS25BTECH11014).
+Reordering scheduler by Nandan Nihal.
 
 **Editor ribbon > Schedule > Suggest reordering** (also **File > Suggest
 reordering**) looks for an order of your program's instructions that gives the

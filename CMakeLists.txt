@@ -131,8 +131,8 @@ if(WIN32)
     set(APP_RESOURCES ${APP_RESOURCES} resources/icons/app_icon.rc)
 endif()
 
-# The code-reordering scheduler (original author: Nandan Nihal,
-# CS25BTECH11014). Qt-free on purpose: it links no Qt and gets no Qt include
+# The code-reordering scheduler (original author: Nandan Nihal).
+# Qt-free on purpose: it links no Qt and gets no Qt include
 # paths, so a Qt include in it fails to compile. It reads the assembler's
 # Qt-free headers and calls instruction_set::isValid*() from atlas_core's
 # common/instructions.cpp, which every consumer of this library also links.

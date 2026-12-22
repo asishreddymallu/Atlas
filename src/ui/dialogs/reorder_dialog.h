@@ -5,8 +5,8 @@
  *        Apply / Cancel.
  *
  * Shown only for a suggestion the safety gate (scheduler_gate/
- * reorder_gate.h) offered. The reordering scheduler is by Nandan Nihal
- * (CS25BTECH11014); the footer says so.
+ * reorder_gate.h) offered. The reordering scheduler is by Nandan Nihal;
+ * the footer says so.
  */
 #pragma once
 
@@ -19,7 +19,7 @@ class QLabel;
 
 namespace Atlas
 {
-/// "Reordering scheduler by Nandan Nihal (CS25BTECH11014)".
+/// "Reordering scheduler by Nandan Nihal".
 QString reorderSchedulerCredit();
 
 /// Replaces the whole document as ONE undoable edit: a single undo()

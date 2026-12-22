@@ -3,8 +3,8 @@
  * @brief The safety gate in front of "Suggest reordering": a suggestion is
  *        offered only when it is MEASURED to be equivalent and faster.
  *
- * The scheduler (src/scheduler/, original author: Nandan Nihal,
- * CS25BTECH11014) proposes an order and the apply layer turns it into
+ * The scheduler (src/scheduler/, original author: Nandan Nihal)
+ * proposes an order and the apply layer turns it into
  * source. Neither is trusted on its own. Before anything is shown, the
  * original and the suggested program are both run, headless, on the
  * selected processor model with a cycle cap, and the suggestion is offered

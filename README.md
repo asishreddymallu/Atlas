@@ -181,6 +181,6 @@ See [verification/README.md](verification/README.md), and [verification/RESULTS.
 
 - Atlas began as a fork of [Kites](https://github.com/hghit-harshit/Kites) v1.1.8 by hghit-harshit (MIT licence). [NOTICE.md](NOTICE.md) records the fork, and [docs/CHANGES_FROM_KITES.md](docs/CHANGES_FROM_KITES.md) says what came from Kites and what Atlas adds.
 - MIT licence; see [LICENSE.md](LICENSE.md).
-- Reordering scheduler by Nandan Nihal (CS25BTECH11014).
+- Reordering scheduler by Nandan Nihal.
 - The six ported themes carry their own licences, listed in [docs/THEMES.md](docs/THEMES.md).
 - IBM Plex Mono is under the SIL Open Font Licence (`resources/fonts/IBMPlexMono-LICENSE.txt`).

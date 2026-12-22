@@ -1,7 +1,7 @@
 /**
  * @file scheduler_differential_test.cpp
  * @brief Differential checks for the reordering scheduler (original author:
- *        Nandan Nihal, CS25BTECH11014): the original and the reordered
+ *        Nandan Nihal): the original and the reordered
  *        program run to halt on the five-stage processors WITH hazard
  *        detection and must leave identical registers and memory, and the
  *        reordered one must take fewer MEASURED cycles.

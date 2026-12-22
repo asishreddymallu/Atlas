@@ -1,8 +1,8 @@
 /**
  * @file scheduler_apply_test.cpp
  * @brief The source-line apply layer (src/scheduler/reorder_apply.*) for the
- *        reordering scheduler (original author: Nandan Nihal,
- *        CS25BTECH11014): which lines move, which stay as barriers, and that
+ *        reordering scheduler (original author: Nandan Nihal):
+ *        which lines move, which stay as barriers, and that
  *        the result re-assembles to the same instructions.
  */
 #include "scheduler_test_support.h"

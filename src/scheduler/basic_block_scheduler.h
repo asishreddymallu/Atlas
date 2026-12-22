@@ -2,7 +2,7 @@
  * @file basic_block_scheduler.h
  * @brief Conservative Phase-1 instruction scheduler for Atlas basic blocks.
  *
- * Original author: Nandan Nihal (CS25BTECH11014)
+ * Original author: Nandan Nihal
  *
  * The scheduler has no Qt dependency.  It consumes the assembler's intermediate
  * code and returns an alternative order only when all register and memory

@@ -1,7 +1,7 @@
 /**
  * @file scheduler_dependency_test.cpp
  * @brief The dependency edges and the order the reordering scheduler
- *        (original author: Nandan Nihal, CS25BTECH11014) builds for the four
+ *        (original author: Nandan Nihal) builds for the four
  *        Phase 1 demos in examples/scheduler/.
  *
  * Indices are block-local (positions in BasicBlockSchedule::

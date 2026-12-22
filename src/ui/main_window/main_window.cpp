@@ -968,7 +968,7 @@ void MainWindow::setUpMenubar()
                     exportTrace(path);
             });
     fileMenu->addAction(exportTraceAction);
-    // The reordering scheduler (by Nandan Nihal, CS25BTECH11014) behind its
+    // The reordering scheduler (by Nandan Nihal) behind its
     // measured safety gate. Also on the Editor page's Schedule group.
     m_suggestReorderAction = new QAction("Suggest reordering", this);
     m_suggestReorderAction->setObjectName("suggestReorderAction");
