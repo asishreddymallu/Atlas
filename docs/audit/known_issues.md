@@ -30,7 +30,22 @@ original finding.
 
 ---
 
-## 2. Vacuous range check and unreachable error path in `li`
+## 2. FIXED: Vacuous range check and unreachable error path in `li`
+
+**Fixed in Phase 2 (`chore/phase2`):** `li` reads its immediate with
+`parseLiImmediate()` (`pseudo_formats.cpp`): a negative literal as signed
+(`std::stoll`), any other as unsigned (`std::stoull`). It accepts -2^63 to
+2^64 - 1, and anything else records `Immediate value out of range` with the
+hint `Expected: -2^63 <= imm <= 2^64 - 1` on the immediate's span. The hint
+used to say `2^63 - 1`, which was not the range accepted. Two more faults
+were behind this one: the lexer, which writes every integer literal in
+decimal, threw `std::out_of_range` itself for a literal past 64 bits (it
+now keeps the exact decimal value, `digitsToDecimal()` in `lexer.cpp`), and
+a value below -2^63 wrapped around silently. Tests:
+`test/li_range_test.cpp` (`LiRange.*`, `LexerWideLiteral.*`). Other
+instructions that read an immediate with `std::stoll` still throw a bare
+`std::out_of_range` for a literal past 64 bits; that is unchanged. The text
+below is the original finding.
 
 - **Where**: `src/assembler/parse_formats/pseudo_formats.cpp:212`, with the
   dead branch at `:243-250`.

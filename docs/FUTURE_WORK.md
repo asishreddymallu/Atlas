@@ -13,7 +13,6 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 
 | # | Open item |
 | --- | --- |
-| 2 | `li` has a range check that is always true, so its error path is unreachable. |
 | 4 | A syntax error underlines the mnemonic, not the operand at fault. |
 | 5 | Six errors from the second resolution pass report no column. |
 | 6 | Columns count bytes, not characters, so a non-ASCII character shifts every later column. |
