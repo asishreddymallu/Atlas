@@ -26,7 +26,7 @@ done
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 git -C "$ROOT" archive --format=tar "$COMMIT" test verification examples \
-  scripts/run_verification.sh scripts/test.sh docs/TESTING.md README.md \
+  scripts/run_verification.sh scripts/test.sh README.md \
   | tar -x -C "$STAGE"
 
 rm -rf "$PACK" "$DIST/$NAME.zip"
@@ -37,7 +37,7 @@ cp -r "$STAGE/verification" "$PACK/02_independent_verification"
 cp -r "$STAGE/examples" "$PACK/03_example_programs"
 
 python3 -I - "$STAGE" "$PACK" "$COMMIT" "$(git -C "$ROOT" show -s --format=%cs "$COMMIT")" \
-  "$(git -C "$ROOT" log -1 --format='%cs %h' -S'608 s' "$COMMIT" -- docs/TESTING.md)" <<'PY'
+  "$(git -C "$ROOT" log -1 --format='%cs %h' -G'There are [0-9,]+ tests, all passing' "$COMMIT" -- README.md)" <<'PY'
 import os, re, sys
 stage, pack, commit, cdate, ctest_rec = sys.argv[1:6]
 T = os.path.join(stage, "test")
@@ -47,6 +47,16 @@ E = os.path.join(stage, "examples")
 def read(p):
     with open(p, encoding="utf-8", errors="replace") as f:
         return f.read()
+
+# The ctest record is README.md's "There are N tests, all passing." line; the
+# repo keeps no other copy. Without it the pack would state no suite result, so
+# stop rather than write one.
+suite = re.search(r"^There are ([0-9,]+) tests, all passing[.;][^\n]*$",
+                  read(os.path.join(stage, "README.md")), re.M)
+if not suite:
+    sys.exit("error: README.md has no line 'There are N tests, all passing.', "
+             "which the pack copies as the ctest record")
+n_ctest = suite.group(1)
 
 TEST_RE = re.compile(r"^\s*(TEST|TEST_F|TEST_P|TYPED_TEST|TYPED_TEST_P)\s*\(\s*(\w+)\s*,\s*(\w+)", re.M)
 INC_ROW = re.compile(r"^\s*\{\s*\"", re.M)
@@ -207,14 +217,12 @@ open(os.path.join(pack, "COVERAGE.md"), "w").write("\n".join(cov) + "\n")
 # ---- RESULTS.txt ----
 res = read(os.path.join(V, "RESULTS.md"))
 exp = read(os.path.join(V, "expected_summary.txt"))
-testing = read(os.path.join(stage, "docs", "TESTING.md"))
-m = re.search(r"The suite has [^\n]*\n[^\n]*", testing)
 r = ["ATLAS - LAST RECORDED RESULTS",
      f"Copied by scripts/make_verification_pack.sh from commit {commit} ({cdate}).",
      "Nothing was re-run to make this file.", "",
-     "1. GoogleTest suite (ctest, serial)",
-     f"   Source: docs/TESTING.md, last changed on this line in commit {ctest_rec or 'unknown'}:",
-     "   " + (m.group(0).replace("\n", " ") if m else "(line not found)"), "",
+     "1. GoogleTest suite (ctest)",
+     f"   Source: README.md, last changed on this line in commit {ctest_rec or 'unknown'}:",
+     "   " + suite.group(0), "",
      "2. Independent verification (scripts/run_verification.sh)",
      "   Source: verification/RESULTS.md, reproduced in full below.",
      "", res, "",
@@ -225,8 +233,8 @@ open(os.path.join(pack, "RESULTS.txt"), "w").write("\n".join(r) + "\n")
 vfiles = sum(len(fs) for _, _, fs in os.walk(V))
 rows_tbl = [
  ("GoogleTest unit, model and UI tests", "Instruction semantics, the five processor models, hazards, caches, Cache Lab, scheduler, profiler, editor and UI (see COVERAGE.md)",
-  f"{len(cpp)} files, {n_macros} TEST macros, {n_rows} `.inc` rows; 4,363 registered CTest cases", "`01_unit_tests/` (repo `test/`)",
-  "`ctest --test-dir build-tests --output-on-failure` (serial, never `-j`)", "about 10 min (608 s)", "4,363 / 4,363 pass"),
+  f"{len(cpp)} files, {n_macros} TEST macros, {n_rows} `.inc` rows; {n_ctest} registered CTest cases", "`01_unit_tests/` (repo `test/`)",
+  "`scripts/test.sh` (ctest, 8 at a time)", "see `RESULTS.txt`", f"{n_ctest} / {n_ctest} pass"),
  ("FP oracle self-test", "The IEEE 754 F+D oracle itself agrees with host arithmetic", "20,000 add/mul/div + 5,000 sqrt",
   "`02_.../lib/selftest.py`", "part of `scripts/run_verification.sh`", "2 s", "bad 0, pass (2026-11-24)"),
  ("ISA sweep", "Every swept mnemonic gives the same final state on all 5 models and equals the oracle", "15,328 programs x 5 models",
@@ -268,7 +276,7 @@ for t in rows_tbl:
     rd.append("| " + " | ".join(t) + " |")
 rd += ["",
  "`02_...` stands for `02_independent_verification`. Runtimes and results are the recorded ones (see `RESULTS.txt`): "
- f"the ctest figure from `docs/TESTING.md` (commit {ctest_rec or 'unknown'}), the checker figures from "
+ f"the ctest figure from `README.md` (commit {ctest_rec or 'unknown'}), the checker figures from "
  "`verification/RESULTS.md` (run of 2026-11-24 on commit `287f25f`, 1,004 s wall time).\n",
  f"**Note on the table check and negative controls.** The recorded run checked 18 tables and 5 controls. "
  f"The Profiler metrics table and its control were added after that run, so the current scripts check "
@@ -290,10 +298,10 @@ rd += ["",
  "the test source. This script does not classify them further; read the file's comments for each one's source.\n",
  "## How to run it all (from the Atlas source, not from this pack)\n",
  "```bash",
- "# 1. Build the tests and run the suite, serially (about 10 min)",
+ "# 1. Build the tests and run the suite, 8 at a time (scripts/test.sh does both)",
  "cmake -S . -B build-tests -G Ninja -DENABLE_TESTS=ON",
- "cmake --build build-tests",
- "ctest --test-dir build-tests --output-on-failure      # never -j: the GUI tests share a scratch file",
+ "cmake --build build-tests -j 6",
+ "ctest --test-dir build-tests -j 8 --output-on-failure",
  "",
  "# 2. Run every independent checker (about 17 min, builds its probes in build-verify)",
  "scripts/run_verification.sh                          # prints VERIFICATION PASSED on success",

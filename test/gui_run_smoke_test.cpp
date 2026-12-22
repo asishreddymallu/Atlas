@@ -27,6 +27,7 @@
  * ProcessorManager::pushInput (known_issues 140), so the read waits until
  * Stop. That case checks the wait and the stop, not the read.
  */
+#include "common/globals.h"
 #include "processor/processor_types.h"
 #include "ui/editor_tab/main_editor.h"
 #include "ui/editor_tab/editor_tab.h"
@@ -39,6 +40,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QLabel>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -46,8 +48,10 @@
 #include <QTimer>
 #include <QPlainTextEdit>
 #include <QSpinBox>
+#include <QTemporaryDir>
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <sstream>
@@ -601,6 +605,156 @@ TEST_P(GuiRunSmoke, ARunPausesOnAnEbreakAndNamesItsLine)
     EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
 }
 
+// The pause status says where the run stopped. Undo moves the processor
+// away from there, as Step does, so it puts back the status the run had.
+TEST_P(GuiRunSmoke, UndoAfterAnEbreakPausePutsTheRunStatusBack)
+{
+    Window w;
+    ASSERT_TRUE(w.ready());
+    ASSERT_NE(w.pause, nullptr) << "no Pause action";
+    w.use(typeNamed(GetParam()));
+    w.editor->setPlainText(QString::fromUtf8(kEbreakProgram));
+    QApplication::processEvents();
+    QLabel *status = runStatus(w.window);
+    ASSERT_NE(status, nullptr);
+    w.run->trigger();
+    ASSERT_TRUE(waitUntil([&] { return w.pause->text() == "Resume"; }))
+        << "the run never paused on the ebreak";
+    spin(50);
+    ASSERT_EQ(status->text().toStdString(), "Paused at ebreak (line 3)");
+
+    ASSERT_TRUE(w.undo->isEnabled());
+    w.undo->trigger();
+    spin(50);
+    EXPECT_EQ(status->text().toStdString(), "Running") << "Undo left the pause status";
+    w.redo->trigger();
+    spin(50);
+    EXPECT_EQ(status->text().toStdString(), "Running") << "after Redo";
+
+    w.pause->trigger(); // Resume
+    ASSERT_TRUE(waitUntil([&] { return w.debug->isEnabled() && w.run->text() == "Run"; }));
+    EXPECT_EQ(w.gpr(t1r), 7u);
+    EXPECT_EQ(status->text().toStdString(), "Program finished");
+    EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
+}
+
+// known_issues 168: on a pipeline, a breakpoint behind a taken branch pauses
+// when its instruction is fetched, though the branch then flushes it; rvss
+// never reaches it. The status says the instruction may be flushed.
+namespace
+{
+const char *kBranchOverProgram = ".text\n"
+                                 "    beq x0, x0, over\n" // line 2
+                                 "    addi t0, x0, 5\n"   // line 3: never runs
+                                 "over:\n"
+                                 "    addi t2, x0, 7\n"; // line 5
+}
+
+TEST_P(GuiRunSmoke, ABreakpointBehindATakenBranchSaysItMayBeFlushed)
+{
+    const QString risky = QStringLiteral("Paused at line 3 (fetched; may be flushed by the branch)");
+    Window w;
+    ASSERT_TRUE(w.ready());
+    ASSERT_NE(w.pause, nullptr) << "no Pause action";
+    w.use(typeNamed(GetParam()));
+    w.editor->setPlainText(QString::fromUtf8(kBranchOverProgram));
+    w.editor->setBreakpoints({3});
+    QApplication::processEvents();
+    QLabel *status = runStatus(w.window);
+    ASSERT_NE(status, nullptr);
+    w.run->trigger();
+    if (typeNamed(GetParam()) != ProcessorType::RVSS)
+    {
+        ASSERT_TRUE(waitUntil([&] { return w.pause->text() == "Resume"; }))
+            << "the run never paused on line 3";
+        spin(50);
+        EXPECT_EQ(status->text(), risky);
+        w.pause->trigger(); // Resume
+        EXPECT_NE(status->text(), risky) << "Resume left the pause status";
+    }
+    ASSERT_TRUE(waitUntil([&] { return w.debug->isEnabled() && w.run->text() == "Run"; }));
+    EXPECT_EQ(status->text(), "Program finished");
+    EXPECT_EQ(w.gpr(t0r), 0u) << "line 3 ran";
+    EXPECT_EQ(w.gpr(t2r), 7u);
+    EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
+}
+
+// known_issues 170: the window assembles the expanded text, so the VM's
+// breakpoint lines are expanded lines. A breakpoint after a custom
+// pseudo-instruction that expands to two lines paused one instruction
+// early, on the pseudo-instruction's second line.
+namespace
+{
+const char *kTwoLinePseudo =
+    R"json({ "two": { "args": ["r1", "r2"], "expansion": ["addi r1, x0, 1", "addi r2, x0, 2"] } })json";
+const char *kAfterAPseudoProgram = ".text\n"
+                                   "    two t0, t3\n"     // line 2: expanded lines 2 and 3
+                                   "    addi t1, x0, 5\n" // line 3: expanded line 4
+                                   "    addi t2, x0, 6\n"; // line 4: expanded line 5
+
+/// Points the expander at a file of the test's own while in scope, as
+/// pseudo_inst_test.cpp does.
+struct CustomPseudoFile
+{
+    QTemporaryDir         dir;
+    std::filesystem::path saved = globals::custom_pseudo_instructions_file_path;
+    explicit CustomPseudoFile(const QByteArray &json)
+    {
+        globals::custom_pseudo_instructions_file_path =
+            std::filesystem::path(dir.path().toStdString()) / "custom_pseudo_instructions.json";
+        QFile file(dir.filePath(QStringLiteral("custom_pseudo_instructions.json")));
+        written = dir.isValid() && file.open(QIODevice::WriteOnly) && file.write(json) == json.size();
+    }
+    ~CustomPseudoFile() { globals::custom_pseudo_instructions_file_path = saved; }
+    bool written{false};
+};
+} // namespace
+
+TEST_P(GuiRunSmoke, ABreakpointAfterAMultiLinePseudoInstructionPausesOnItsOwnLine)
+{
+    const CustomPseudoFile pseudo(kTwoLinePseudo);
+    ASSERT_TRUE(pseudo.written);
+    const bool rvss = typeNamed(GetParam()) == ProcessorType::RVSS;
+    Window w;
+    ASSERT_TRUE(w.ready());
+    ASSERT_NE(w.pause, nullptr) << "no Pause action";
+    // Editor has no Q_OBJECT; the Window helper casts its pane the same way.
+    auto *expanded =
+        static_cast<Editor *>(w.window.findChild<QPlainTextEdit *>("expandedTextEdit"));
+    ASSERT_NE(expanded, nullptr);
+    w.use(typeNamed(GetParam()));
+    w.editor->setPlainText(QString::fromUtf8(kAfterAPseudoProgram));
+    w.editor->setBreakpoints({3});
+    QApplication::processEvents();
+    w.run->trigger();
+    ASSERT_TRUE(waitUntil([&] { return w.pause->text() == "Resume"; }))
+        << "the run never paused on line 3";
+    spin(50);
+
+    // The instruction the run stopped before - next to execute on rvss,
+    // next to fetch on a pipeline - as the Expanded pane marks it.
+    const std::string next  = rvss ? "." : "IF";
+    int               pause = 0;
+    for (const auto &[line, label] : expanded->linesToHighlight())
+        if (label == next)
+            pause = line;
+    EXPECT_EQ(pause, 4) << "paused before expanded line " << pause
+                        << ", not before line 3's instruction";
+    if (rvss)
+    {
+        EXPECT_EQ(w.gpr(t3r), 2u) << "the pseudo-instruction's second line had not run";
+        EXPECT_EQ(w.gpr(t1r), 0u) << "line 3 ran before its pause";
+    }
+
+    w.pause->trigger(); // Resume
+    ASSERT_TRUE(waitUntil([&] { return w.debug->isEnabled() && w.run->text() == "Run"; }));
+    EXPECT_EQ(w.gpr(t0r), 1u);
+    EXPECT_EQ(w.gpr(t3r), 2u);
+    EXPECT_EQ(w.gpr(t1r), 5u);
+    EXPECT_EQ(w.gpr(t2r), 6u);
+    EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
+}
+
 TEST_P(GuiRunSmoke, UndoIsNotOfferedWhileARunIsGoing)
 {
     // After a finished program Undo and Redo are offered (142). Starting the
@@ -785,3 +939,49 @@ TEST_P(GuiRunSmoke, SteppingOntoAReadAsksForInputInsteadOfFreezing)
 }
 
 INSTANTIATE_TEST_SUITE_P(AllModels, GuiRunSmoke, ::testing::ValuesIn(allModelNames()), paramName);
+
+// A Step that would serve a read with no input waits for the line, and runs
+// when it is entered. Like any other step, it puts back the status the run
+// had before the pause. Only rvss gets here straight from a pause: after an
+// ebreak a pipeline refetches the ecall, and the plain steps that bring it to
+// writeback put the status back first.
+TEST(GuiRunStatus, AStepHeldForInputPutsTheRunStatusBack)
+{
+    const char *program = ".data\n"
+                          "buf: .dword 0\n"
+                          ".text\n"
+                          "    lui a1, 0x10000\n"
+                          "    addi a0, x0, 0\n"
+                          "    addi a2, x0, 8\n"
+                          "    addi a7, x0, 63\n"
+                          "    ebreak\n" // line 8
+                          "    ecall\n"
+                          "    ld t0, 0(a1)\n";
+    Window w;
+    ASSERT_TRUE(w.ready());
+    ASSERT_NE(w.pause, nullptr) << "no Pause action";
+    w.use(ProcessorType::RVSS);
+    w.editor->setPlainText(QString::fromUtf8(program));
+    QApplication::processEvents();
+    QLabel *status = runStatus(w.window);
+    ASSERT_NE(status, nullptr);
+    w.run->trigger();
+    ASSERT_TRUE(waitUntil([&] { return w.pause->text() == "Resume"; }))
+        << "the run never paused on the ebreak";
+    spin(50);
+    ASSERT_EQ(status->text().toStdString(), "Paused at ebreak (line 8)");
+
+    w.step->trigger(); // the read: it asks for the line instead
+    ASSERT_TRUE(waitUntil([&] { return inputOffered(w.window); }))
+        << "the step onto the read did not ask for input";
+    EXPECT_EQ(status->text().toStdString(), "Paused at ebreak (line 8)") << "nothing has run yet";
+    typeAndEnter(inputLine(w.window), "7");
+    spin(50);
+    EXPECT_EQ(w.gpr(10), 1u) << "the held step did not serve the read";
+    EXPECT_EQ(status->text().toStdString(), "Running") << "the held step left the pause status";
+
+    w.pause->trigger(); // Resume
+    ASSERT_TRUE(waitUntil([&] { return w.debug->isEnabled() && w.run->text() == "Run"; }));
+    EXPECT_EQ(w.gpr(5), 0x37u);
+    EXPECT_EQ(status->text().toStdString(), "Program finished");
+}

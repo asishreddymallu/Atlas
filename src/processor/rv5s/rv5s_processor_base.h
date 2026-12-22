@@ -114,6 +114,16 @@ class RV5StageVM_Base : public ProcessorBase
     bool branchRedirectsNextStep() const;
     /// pipeline_execute will redirect for a JAL/JALR (unless the branch flushed it).
     bool jumpRedirectsNextStep() const;
+    /// One of the two: the next step redirects the PC, and so fetches
+    /// nothing (fetch_and_advance_pc); the target is fetched the step after.
+    bool fetchRedirectsNextStep() const;
+    /// An ecall, ebreak or CSR instruction (SYSTEM) or fence.i: served at
+    /// writeback, where it flushes every younger instruction and refetches
+    /// from its pc + 4 (flush_younger_and_refetch).
+    static bool flushesAndRefetches(uint32_t instruction);
+    /// One of those is in ID to WB, so the instruction at the PC, fetched
+    /// now, would be flushed and fetched again (known_issues 165).
+    bool nextFetchWillBeRefetched() const;
     /// The hazard unit will stall: the same check_data_hazard call Step()
     /// makes, on the registers as Step() will have left them at that point.
     bool hazardUnitWillStall(bool forwarding) const;
@@ -126,6 +136,10 @@ class RV5StageVM_Base : public ProcessorBase
     /// The four pipeline registers, IF/ID to MEM/WB: the instructions the
     /// ID, EX, MEM and WB labels show.
     QList<StageCell> stageCells() const override;
+    /// The oldest branch or jump in ID to MEM that may still take the run
+    /// off the PC: a taken branch in EX/MEM, then ID/EX, then IF/ID. Not one
+    /// whose target is the PC or leads on to it, as the PC then runs (168).
+    FetchRisk NextFetchRisk() const override;
 
   protected:
     void Run() override; // run debug run adn reset are same across all rv5s vms

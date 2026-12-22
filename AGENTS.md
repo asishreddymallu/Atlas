@@ -35,14 +35,14 @@
 
 ## Known Baseline Issues & Verified Facts
 1. **Test Suite Status & Harness Resolution**:
-   - Total registered tests: **4,633** (Phase 1b, fix/runtime; 4,438 after Phase 1a, 158 at the original audit).
-   - Test execution result: **4,633/4,633 pass** under serial `ctest --test-dir build-tests`. Do not use `ctest -j`: the GUI tests share `test/vm_state/temp.asm` and flake in parallel (known_issues 150, `docs/TESTING.md`).
+   - Total registered tests: **4,756** (Phase 1c, fix/tests; 4,639 after Phase 1b, 4,438 after Phase 1a, 158 at the original audit).
+   - Test execution result: **4,756/4,756 pass** under `ctest --test-dir build-tests`, serially or with `-j 8`. Since Phase 1c each test process has its own `vm_state/` and temporary directory, so parallel runs are safe (known_issues 150, `docs/TESTING.md`).
    - *Harness Root Cause 1*: `test/test_main.cpp` originally lacked a `QApplication`. Constructing any RVSS/RV5S processor builds a `QGraphicsScene`, which crashed with `SIGSEGV` when uninitialized in headless environments. Fixed with an offscreen headless `QApplication` in `test_main.cpp`.
    - *Harness Root Cause 2*: Tests open `"../examples/..."` (~100 occurrences), requiring execution with working directory set to `test/`. CTest sets this automatically via `gtest_discover_tests` `WORKING_DIRECTORY`.
    - Earlier "43 pass / 115 fail" figures were due to running without QApplication / wrong working directory, not simulator logic bugs.
 2. **Windows Header Portability**: `test/test_main.cpp` originally included `<windows.h>` unconditionally. Guarded with `#ifdef _WIN32 ... #endif` on Linux.
 3. **`getDiagnostics` removed (E8)**: its body was commented out, with no return statement (`-Wreturn-type` plus two `-Wunused-parameter`), and it had zero callers. It was deleted; the assembler corpus is byte-identical.
 4. **Build Warnings**: 23 compiler and linker warning lines under GCC 16 on Fedora 44 (detailed in `docs/audit/baseline_warnings.txt`).
-5. **Disabled Tests (5 remaining, of 18; E8)**:
-   - The 8 commented-out pipeline `TEST`s and the 4 `#if 0` replacement-policy tests were re-enabled in E8 (see `docs/audit/disabled_tests.md`).
-   - **5 `#if 0` blocks remain**: 2 in `test/pseudo_inst_test.cpp` (do not compile), 3 in `test/rv5s_f_extension_test.cpp` (FP hazard cases).
+5. **Disabled Tests (none remaining, of 18; Phase 1c)**:
+   - E8 re-enabled the 8 commented-out pipeline `TEST`s and the 4 `#if 0` replacement-policy tests (see `docs/audit/disabled_tests.md`).
+   - Phase 1c re-enabled the last 5. The 3 FP hazard tests in `test/rv5s_f_extension_test.cpp` passed as they were. The 2 in `test/pseudo_inst_test.cpp` passed once the custom pseudo-instruction expander was fixed (known_issues 8) and their expected strings were written in the `", "` form the expander writes.

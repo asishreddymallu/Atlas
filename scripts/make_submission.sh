@@ -103,7 +103,7 @@ From \`04_Code/Atlas/\`:
 ./scripts/build.sh                    # builds build/Atlas and build/atlas-cli
 ./build/Atlas                         # the application
 ./build/atlas-cli examples/scheduler/load_use_original.s --vm rv5-h-f   # 11 cycles
-./scripts/test.sh                     # the test suite, serially: prints total / passed / failed
+./scripts/test.sh                     # the test suite, 8 at a time: prints total / passed / failed
 \`\`\`
 
 \`scripts/verify_submission.sh <this zip>\` repeats the build and the tests in a

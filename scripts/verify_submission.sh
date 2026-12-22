@@ -8,7 +8,7 @@
 #   layout   the zip has README_SUBMISSION.md, 01_ and 02_ with a PDF each,
 #            03_Changes_From_Baseline/CHANGES_FROM_KITES.md, 04_Code/Atlas/
 #   build    04_Code/Atlas/scripts/build.sh
-#   tests    04_Code/Atlas/scripts/test.sh (the whole suite, serially);
+#   tests    04_Code/Atlas/scripts/test.sh (the whole suite, 8 at a time);
 #            with --quick, only the CliSmoke, Scheduler*, CacheLab* and
 #            Version tests (serially)
 #   app      build/Atlas started on the offscreen platform stays up for 5 s
@@ -75,7 +75,7 @@ start=$SECONDS
 if [ $QUICK = 1 ]; then
   echo "== tests, quick: CliSmoke, Scheduler*, CacheLab*, Version (log: $LOG/tests.log)"
   if cmake -S . -B build-tests -G Ninja -DENABLE_TESTS=ON > "$LOG/tests.log" 2>&1 &&
-     cmake --build build-tests >> "$LOG/tests.log" 2>&1; then
+     cmake --build build-tests -j 6 >> "$LOG/tests.log" 2>&1; then
     ctest --test-dir build-tests --output-on-failure -R '^([A-Za-z]+/)?(CliSmoke|Scheduler[A-Za-z]*|CacheLab[A-Za-z]*|Version)\.' \
       >> "$LOG/tests.log" 2>&1
     summary=$(grep -E 'tests passed|tests failed' "$LOG/tests.log" | tail -1)
@@ -88,7 +88,7 @@ if [ $QUICK = 1 ]; then
     record tests FAIL "test build failed; see $LOG/tests.log"; tail -20 "$LOG/tests.log"
   fi
 else
-  echo "== tests, full suite, serially (scripts/test.sh; log: $LOG/tests.log)"
+  echo "== tests, full suite, 8 at a time (scripts/test.sh; log: $LOG/tests.log)"
   if ./scripts/test.sh > "$LOG/tests.log" 2>&1; then
     record tests PASS "$(tail -1 "$LOG/tests.log") ($((SECONDS - start)) s)"
   else

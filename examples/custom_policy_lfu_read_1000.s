@@ -43,4 +43,5 @@ main:
     lw   t6, 4(t0)           # expected miss (B was evicted)
 
 end:
-    beq  x0, x0, end
+    li   a7, 10              # a7 = 10: the exit call
+    ecall                    # the program ends here, so a Run returns

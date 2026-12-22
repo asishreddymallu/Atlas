@@ -35,16 +35,13 @@
 #include "processor/rv5s/rv5s_processor_nh_f.h"
 #include "processor/rv5s/rv5s_processor_nh_nf.h"
 #include "processor/rvss/rvss_processor.h"
+#include "run_pause_support.h"
 #include "utils/utils.h"
+
+using namespace Atlas::test_support::run_pause;
 
 namespace
 {
-
-Atlas::AssembledProgram assembleSource(const std::string &source)
-{
-    std::istringstream stream(source);
-    return Atlas::assemble(stream);
-}
 
 template <typename VmType>
 std::unique_ptr<VmType> runSource(const std::string &source)
@@ -53,18 +50,6 @@ std::unique_ptr<VmType> runSource(const std::string &source)
     auto vm = std::make_unique<VmType>();
     vm->LoadProgram(assembleSource(source));
     vm->DebugRun();
-    return vm;
-}
-
-/// Loaded and ready for Run(): no breakpoints, no step delay.
-template <typename VmType>
-std::unique_ptr<VmType> load(const std::string &source)
-{
-    Atlas::setupVmStateDirectory();
-    auto vm = std::make_unique<VmType>();
-    vm->LoadProgram(assembleSource(source));
-    vm->SetBreakpoints({}); // LoadProgram plants one at the end (known_issues 86)
-    vm->step_delay_ = 0;
     return vm;
 }
 
@@ -95,48 +80,6 @@ std::vector<std::optional<uint64_t>> stepToTheEnd(Atlas::ProcessorBase &vm)
     testing::internal::GetCapturedStdout();
     return seen;
 }
-
-/// Counts the pauses; `onPause` runs on the run thread, inside the emit.
-struct PauseCounter
-{
-    std::atomic<int> count{0};
-    template <typename Fn>
-    PauseCounter(Atlas::ProcessorBase &vm, Fn onPause)
-    {
-        QObject::connect(&vm, &Atlas::ProcessorBase::processorPausedAtBreakpointSignal, &vm,
-                         [this, onPause]()
-                         {
-                             ++count;
-                             onPause();
-                         },
-                         Qt::DirectConnection);
-    }
-};
-
-/// Run() on its own thread, as the window's worker runs it.
-struct RunThread
-{
-    std::promise<void> done;
-    std::future<void>  finished = done.get_future();
-    std::thread        worker;
-    explicit RunThread(Atlas::ProcessorBase &vm)
-        : worker([this, &vm]()
-                 {
-                     vm.Run();
-                     done.set_value();
-                 })
-    {
-    }
-    bool finishesWithin(std::chrono::milliseconds ms)
-    {
-        return finished.wait_for(ms) == std::future_status::ready;
-    }
-    ~RunThread()
-    {
-        if (worker.joinable())
-            worker.join();
-    }
-};
 
 using namespace std::chrono_literals;
 
@@ -178,9 +121,6 @@ class EbreakRuns : public ::testing::Test
 {
 };
 
-using AllModels = ::testing::Types<Atlas::RVSSProcessor, Atlas::RV5StageProcessorHF,
-                                   Atlas::RV5StageProcessorHNF, Atlas::RV5StageProcessorNHF,
-                                   Atlas::RV5StageProcessorNHNF>;
 TYPED_TEST_SUITE(EbreakRuns, AllModels);
 
 // A Run pauses once, after the ebreak retires: the instructions before it
@@ -389,28 +329,19 @@ std::vector<bool> pausesWithBreakpoints(const std::vector<uint64_t> &lines)
 }
 
 // A breakpoint where the ebreak left the run (the next instruction) does not
-// pause again there. On a pipeline a breakpoint pauses when its instruction
-// is FETCHED, so it has already paused once before the ebreak retired, on
-// the fetch the ebreak's flush then discards - as after an ecall or a CSR
-// instruction (known_issues, Phase 1b notes).
+// pause again there: the one pause is the ebreak's, on every model. A
+// pipeline tests a breakpoint when its instruction is fetched, but not while
+// the ebreak, whose flush discards that fetch, is still in flight; it paused
+// on that discarded fetch too until Phase 1c (known_issues 165).
 TYPED_TEST(EbreakRuns, ABreakpointWhereTheEbreakLeftTheRunDoesNotPauseAgain)
 {
-    const std::vector<bool> got = pausesWithBreakpoints<TypeParam>({4}); // line 4, PC 12
-    if constexpr (std::is_same_v<TypeParam, Atlas::RVSSProcessor>)
-        EXPECT_EQ(got, (std::vector<bool>{true}));
-    else
-        EXPECT_EQ(got, (std::vector<bool>{false, true}));
+    EXPECT_EQ(pausesWithBreakpoints<TypeParam>({4}), (std::vector<bool>{true})); // line 4, PC 12
 }
 
-// A breakpoint further on still pauses on its own, after the ebreak's pause
-// (and, on a pipeline, also on its discarded first fetch, as above).
+// A breakpoint further on still pauses on its own, after the ebreak's pause.
 TYPED_TEST(EbreakRuns, ABreakpointElsewhereStillPausesToo)
 {
-    const std::vector<bool> got = pausesWithBreakpoints<TypeParam>({5}); // line 5, PC 16
-    if constexpr (std::is_same_v<TypeParam, Atlas::RVSSProcessor>)
-        EXPECT_EQ(got, (std::vector<bool>{true, false}));
-    else
-        EXPECT_EQ(got, (std::vector<bool>{false, true, false}));
+    EXPECT_EQ(pausesWithBreakpoints<TypeParam>({5}), (std::vector<bool>{true, false})); // line 5, PC 16
 }
 
 // The pipelines serve the ebreak at writeback and flush like ecall: it

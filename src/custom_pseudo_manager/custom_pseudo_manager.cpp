@@ -9,6 +9,37 @@ namespace Atlas
 {
 namespace customPseudoManager
 {
+namespace
+{
+/**
+ * @brief Splits one whitespace-separated token of an operand list on ','
+ * and appends its operands to `operands` (known_issues 8).
+ *
+ * A comma that ends the token, as "x3," does in "x3, x4", leaves an empty
+ * last piece, which is not an operand and is dropped. Any other empty
+ * piece, as in "x3,,x4" or "x4,,", is a missing operand.
+ * @return false if an operand is missing.
+ */
+bool appendOperands(const QString &token, QStringList &operands)
+{
+    QStringList pieces = token.split(',', Qt::KeepEmptyParts);
+    if (pieces.size() > 1 && pieces.last().isEmpty())
+    {
+        pieces.removeLast();
+    }
+    for (const QString &piece : pieces)
+    {
+        const QString operand = piece.trimmed();
+        if (operand.isEmpty())
+        {
+            return false;
+        }
+        operands << operand;
+    }
+    return true;
+}
+} // namespace
+
 bool addCustomPseudoInstruction(const QString &pseudoInst,
                                 const QString &expansion,
                                 QString &errorMessage, bool isUpdate)
@@ -93,16 +124,10 @@ bool parse(ParsedPseudoInstruction &parsedInst, const QString &pseudoInst,
         QStringList normalizedParts;
         for (const QString &part : parts)
         {
-            const QStringList sub = part.split(',', Qt::KeepEmptyParts);
-            for (QString s : sub)
+            if (!appendOperands(part, normalizedParts))
             {
-                s = s.trimmed();
-                if (s.isEmpty())
-                {
-                    errorMessage = "Invalid expansion: empty operand (consecutive commas?)";
-                    return false;
-                }
-                normalizedParts << s;
+                errorMessage = "Invalid expansion: empty operand (consecutive commas?)";
+                return false;
             }
         }
         parsedInst.expansion << normalizedParts.join(' ');
@@ -209,32 +234,19 @@ std::string expandPseudoInstruction(const std::string &source,
         const QJsonArray argsArray = instructionObject["args"].toArray();
         const QJsonArray expansionArray = instructionObject["expansion"].toArray();
 
+        // Accept arguments separated by spaces and/or commas, with or
+        // without a space after each comma.
         QStringList declaredArgs;
-
-        // Accept arguments separated by spaces and/or commas (commas may
-        // optionally be present without a following space). Reject empty
-        // pieces (consecutive commas) by treating as mismatch.
         bool badArgs = false;
-        for (int i = 1; i < tokens.size(); i++)
+        for (int i = 1; i < tokens.size() && !badArgs; i++)
         {
-            const QStringList pieces = tokens[i].split(',', Qt::KeepEmptyParts);
-            for (QString p : pieces)
-            {
-                p = p.trimmed();
-                if (p.isEmpty())
-                {
-                    badArgs = true;
-                    break;
-                }
-                declaredArgs << p;
-            }
-            if (badArgs)
-                break;
+            badArgs = !appendOperands(tokens[i], declaredArgs);
         }
 
-        if (declaredArgs.size() != argsArray.size())
+        // A missing argument (a double comma) or the wrong number of them:
+        // treat it as a normal instruction, for the assembler to report.
+        if (badArgs || declaredArgs.size() != argsArray.size())
         {
-            // argument count mismatch, treat as normal instruction
             expandedLines << line;
             expandedLineToOriginalLine.push_back(originalLineNumber);
             continue;
@@ -246,36 +258,28 @@ std::string expandPseudoInstruction(const std::string &source,
             argMapping[argsArray[i].toString()] = declaredArgs[i];
         }
 
+        // The template's lines are built first and kept only if every one
+        // is well formed, so a bad line never leaves half an expansion.
+        QStringList expansionOfLine;
+        bool badExpansion = false;
         for (const QJsonValue &expansionLineval : expansionArray)
         {
             // Split expansion line on whitespace, then accept commas between
-            // operands; detect empty pieces (consecutive commas) and treat
-            // as invalid expansion (skip expansion).
-            QStringList rawTokens =
+            // operands; a missing operand (a double comma) makes the whole
+            // template malformed.
+            const QStringList rawTokens =
                 expansionLineval.toString().split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
             QStringList expansionLineTokens;
-            bool badExpansion = false;
             for (const QString &rt : rawTokens)
             {
-                const QStringList subs = rt.split(',', Qt::KeepEmptyParts);
-                for (QString s : subs)
+                if (!appendOperands(rt, expansionLineTokens))
                 {
-                    s = s.trimmed();
-                    if (s.isEmpty())
-                    {
-                        badExpansion = true;
-                        break;
-                    }
-                    expansionLineTokens << s;
-                }
-                if (badExpansion)
+                    badExpansion = true;
                     break;
+                }
             }
             if (badExpansion)
             {
-                // malformed expansion template; fall back to leaving source line as-is
-                expandedLines << line;
-                expandedLineToOriginalLine.push_back(originalLineNumber);
                 break;
             }
 
@@ -289,14 +293,26 @@ std::string expandPseudoInstruction(const std::string &source,
 
             if (expansionLineTokens.size() <= 1)
             {
-                expandedLines << expansionLineTokens.join(' ');
+                expansionOfLine << expansionLineTokens.join(' ');
             }
             else
             {
                 const QString mnemonic = expansionLineTokens.first();
                 const QStringList operands = expansionLineTokens.mid(1);
-                expandedLines << QString("%1 %2").arg(mnemonic, operands.join(", "));
+                expansionOfLine << QString("%1 %2").arg(mnemonic, operands.join(", "));
             }
+        }
+
+        if (badExpansion)
+        {
+            // malformed expansion template; fall back to leaving source line as-is
+            expandedLines << line;
+            expandedLineToOriginalLine.push_back(originalLineNumber);
+            continue;
+        }
+        for (const QString &expandedLine : expansionOfLine)
+        {
+            expandedLines << expandedLine;
             expandedLineToOriginalLine.push_back(originalLineNumber);
         }
     }

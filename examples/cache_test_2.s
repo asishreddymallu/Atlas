@@ -36,4 +36,5 @@ stride_loop:
     blt t1, t2, stride_loop
 
 end:
-    beq x0, x0, end
+    addi a7, x0, 10          # a7 = 10: the exit call
+    ecall                    # the program ends here, so a Run returns

@@ -7,7 +7,7 @@ Short recipes for the changes people most often want. Each recipe lists:
 
 The recipes were traced through the code on `final/submission`, and, where one exists, through the commit that last made the same kind of change. A recipe whose path could not be traced end to end says so.
 
-Ground rules: [AGENTS.md](../AGENTS.md) and [CONTRIBUTING.md](../CONTRIBUTING.md). Run the suite serially (`ctest --test-dir build-tests --output-on-failure`).
+Ground rules: [AGENTS.md](../AGENTS.md) and [CONTRIBUTING.md](../CONTRIBUTING.md). Run the suite with `ctest --test-dir build-tests -j 8 --output-on-failure` (serially also works).
 
 ---
 

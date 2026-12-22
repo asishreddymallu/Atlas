@@ -66,7 +66,7 @@ VERSION=${ATLAS_VERSION//+/-}
 echo "== version $ATLAS_VERSION (files: $VERSION)"
 
 echo "== build"
-cmake --build "$BUILD"
+cmake --build "$BUILD" -j 6
 rm -rf "$APPDIR"
 DESTDIR=$APPDIR cmake --install "$BUILD"
 [ -x "$APPDIR/usr/bin/Atlas" ] && [ -x "$APPDIR/usr/bin/atlas-cli" ] || die "install did not produce usr/bin/Atlas and usr/bin/atlas-cli"

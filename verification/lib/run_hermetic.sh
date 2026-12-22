@@ -33,10 +33,10 @@ export XDG_DATA_HOME="$SANDBOX/data"
 export XDG_CACHE_HOME="$SANDBOX/cache"
 
 # ── vm_state isolation ────────────────────────────────────────────────
-# XDG alone is not enough. globals.cpp:11-25 sets
-#   invokation_path = getWritableDataDirectory()
-# which on Linux is std::filesystem::current_path(), captured at static
-# init. So vm_state/ - temp.asm, the dumps, config.ini and the custom
+# XDG alone is not enough. At static init, globals.cpp calls
+#   setStateRoot(getWritableDataDirectory())
+# which on Linux is std::filesystem::current_path(), and sets
+# invokation_path and every vm_state path from it. So vm_state/ - temp.asm, the dumps, config.ini and the custom
 # pseudo-instruction file that IS read back - lives under whatever
 # directory the harness was launched from. Running from the Atlas root
 # therefore wrote into the repo's own vm_state/ on every harness run.

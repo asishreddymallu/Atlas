@@ -427,7 +427,7 @@ auto sign_extend = [](uint32_t value, unsigned int bits) -> int32_t
     return (value ^ mask) - mask;
 };
 
-int32_t ProcessorBase::ImmGenerator(uint32_t instruction)
+int32_t ProcessorBase::ImmGenerator(uint32_t instruction) const
 {
     int32_t imm = 0;
     uint8_t opcode = instruction & 0b1111111;
@@ -608,14 +608,15 @@ bool ProcessorBase::CheckBreakpoint(uint64_t address)
     return std::find(breakpoints_.begin(), breakpoints_.end(), address) != breakpoints_.end();
 }
 
-bool ProcessorBase::TakeBreakpointHit(uint64_t pc)
+bool ProcessorBase::TakeBreakpointHit(uint64_t pc, bool willBeRefetched)
 {
     std::lock_guard<std::mutex> lock(breakpoints_mutex_);
     // Moving off the PC it paused at re-arms that breakpoint. This also
     // stops one breakpoint firing again and again during a stall.
     if (last_breakpoint_pc_ && pc != *last_breakpoint_pc_)
         last_breakpoint_pc_.reset();
-    if (last_breakpoint_pc_ == pc)
+    // A fetch that will be flushed and made again: the refetch pauses.
+    if (willBeRefetched || last_breakpoint_pc_ == pc)
         return false;
     if (std::find(breakpoints_.begin(), breakpoints_.end(), pc) == breakpoints_.end())
         return false;

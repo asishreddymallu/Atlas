@@ -88,6 +88,12 @@ public:
     std::optional<uint64_t> ebreakPc() const;
     /// The source line of the instruction at a PC, if known.
     std::optional<int> lineOfPc(uint64_t pc) const;
+    /// While a run is paused on a breakpoint whose instruction an older
+    /// branch or jump may flush, as a pipeline fetches it before it can know
+    /// (known_issues 168): "Paused at line N (fetched; may be flushed by the
+    /// branch)", or "... by the jump". Empty for an ebreak's pause, and when
+    /// nothing older can flush the instruction.
+    QString breakpointPauseStatus() const;
     /// The next manual step would block waiting for ecall read input.
     bool nextStepWaitsForInput();
 

@@ -23,7 +23,7 @@ Every file in `docs/`, with who it is for:
 | --- | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | developer | Where things are and why: the naming convention, the top level, every `src/` subtree, "how to find X", and the build and test targets. |
 | [EXTENDING.md](EXTENDING.md) | developer | Recipes, each with the exact files to touch and the tests to add: an instruction, a processor model, a replacement policy, a Cache Lab preset, a theme, a ribbon action, a verification checker. |
-| [TESTING.md](TESTING.md) | developer | Building and running the GoogleTest suite (serially), and the coverage build. |
+| [TESTING.md](TESTING.md) | developer | Building and running the GoogleTest suite (in parallel or serially), and the coverage build. |
 | [coding_convention.md](coding_convention.md) | developer | Naming and formatting rules, and the warning not to reformat `.ui` files. |
 | [FUTURE_WORK.md](FUTURE_WORK.md) | developer | The open entries of `audit/known_issues.md`, grouped by area, and what the original scope did not deliver. |
 | [images/](images/) | user | The screenshots the top-level README shows. |

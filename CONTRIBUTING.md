@@ -32,7 +32,7 @@ ctest --test-dir build-tests --output-on-failure
 cmake --preset linux-test && cmake --build --preset linux-test && ctest --preset linux-test
 ```
 
-**Run the suite serially.** Never use `ctest -j`: the GUI tests share `test/vm_state/temp.asm` and fail at random in parallel (known_issues 150, [docs/TESTING.md](docs/TESTING.md)). Run ctest through `--test-dir` (or the presets), not the test binary directly: tests open `../examples/...`, and CTest gives them the right working directory.
+**Parallel runs are safe.** `ctest --test-dir build-tests -j 8` takes about 2 minutes: each test process has its own `vm_state/` and temporary directory (known_issues 150, [docs/TESTING.md](docs/TESTING.md)). Run ctest through `--test-dir` (or the presets), not the test binary directly: tests open `../examples/...`, and CTest gives them the right working directory.
 
 ## Independent verification
 

@@ -24,27 +24,38 @@ std::filesystem::path getWritableDataDirectory()
 }
 } // namespace
 
-std::filesystem::path invokation_path = getWritableDataDirectory();
+std::filesystem::path invokation_path;
+std::filesystem::path vm_state_directory;
+std::filesystem::path config_file_path;
+std::filesystem::path disassembly_file_path;
+std::filesystem::path temporary_assembly_file_path;
+std::filesystem::path errors_dump_file_path;
+std::filesystem::path registers_dump_file_path;
+std::filesystem::path memory_dump_file_path;
+std::filesystem::path cache_dump_file_path;
+std::filesystem::path vm_state_dump_file_path;
+std::filesystem::path custom_pseudo_instructions_file_path;
 
-std::filesystem::path vm_state_directory = invokation_path / "vm_state";
-std::filesystem::path config_file_path =
-    (invokation_path / "vm_state" / "config.ini");
-std::filesystem::path disassembly_file_path =
-    (invokation_path / "vm_state" / "disassembly.txt");
-std::filesystem::path temporary_assembly_file_path =
-    (invokation_path / "vm_state" / "temp.asm");
-std::filesystem::path errors_dump_file_path =
-    (invokation_path / "vm_state" / "errors_dump.json");
-std::filesystem::path registers_dump_file_path =
-    (invokation_path / "vm_state" / "registers_dump.json");
-std::filesystem::path memory_dump_file_path =
-    (invokation_path / "vm_state" / "memory_dump.json");
-std::filesystem::path cache_dump_file_path =
-    (invokation_path / "vm_state" / "cache_dump.json");
-std::filesystem::path vm_state_dump_file_path =
-    (invokation_path / "vm_state" / "vm_state_dump.json");
-std::filesystem::path custom_pseudo_instructions_file_path =
-    (invokation_path / "vm_state" / "custom_pseudo_instructions.json");
+void setStateRoot(const std::filesystem::path &root)
+{
+    invokation_path    = root;
+    vm_state_directory = root / "vm_state";
+    config_file_path                     = vm_state_directory / "config.ini";
+    disassembly_file_path                = vm_state_directory / "disassembly.txt";
+    temporary_assembly_file_path         = vm_state_directory / "temp.asm";
+    errors_dump_file_path                = vm_state_directory / "errors_dump.json";
+    registers_dump_file_path             = vm_state_directory / "registers_dump.json";
+    memory_dump_file_path                = vm_state_directory / "memory_dump.json";
+    cache_dump_file_path                 = vm_state_directory / "cache_dump.json";
+    vm_state_dump_file_path              = vm_state_directory / "vm_state_dump.json";
+    custom_pseudo_instructions_file_path = vm_state_directory / "custom_pseudo_instructions.json";
+}
+
+namespace
+{
+// After the paths above in this file, so they are constructed first.
+[[maybe_unused]] const bool kStateRootSet = (setStateRoot(getWritableDataDirectory()), true);
+} // namespace
 
 bool verbose_errors_print = false;
 bool verbose_warnings = false;

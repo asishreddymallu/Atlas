@@ -17,11 +17,11 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 | 4 | A syntax error underlines the mnemonic, not the operand at fault. |
 | 5 | Six errors from the second resolution pass report no column. |
 | 6 | Columns count bytes, not characters, so a non-ASCII character shifts every later column. |
-| 8 | A custom pseudo-instruction whose expansion uses ", " is silently skipped. |
 | 59 | A label named like a register cannot be referenced. (The "Could not open the file" message is fixed.) |
 | 71 | A single-precision value is zero-extended in an f register, not NaN-boxed. |
 | 77 | `li` of a large constant is a dependent chain that the no-hazard pipelines run without stalling. |
 | 113 | The RMM rounding mode (round to nearest, ties to max magnitude) is not implemented. |
+| 172 | A custom pseudo-instruction after a label or before a comment on its line is not expanded, and the assembler reports it. |
 
 ## Pipelines and timing
 
@@ -40,25 +40,23 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 
 | # | Open item |
 | --- | --- |
-| 63 | The UI thread reads processor state owned by the worker thread during a run. |
 | 86 | A pipelined `Run()` stops on the breakpoint `LoadProgram` plants past the last instruction. The window and, since final/tidy, the CLI clear it after a load, but the core still plants it. |
 | 97 | RVSS Undo and Redo do not restore the control unit, so the single-cycle wires describe the wrong instruction. |
 | 99 | Stopping a paused run makes the old processor clock once more, and that clock can arrive after a processor switch. The stage selection guards against it; the entry records no general fix. |
 | 100 | The single-cycle stage cell shows the wrong instruction after Undo (same root cause as 97). |
-| 112 | Undoing an ecall read does not give the input back, so stepping it again waits for input. |
-| 161 | After an exit ecall, rvss overwrites `VM_EXIT` with `VM_STEP_COMPLETED`, so `output_status_` does not show the exit (Phase 1b). |
+| 168 | On a pipeline, a breakpoint behind a taken branch or a jump pauses on an instruction that never runs. The pause now says the instruction may be flushed. A breakpoint on the line a taken branch goes to still pauses twice when that is the very next line. |
 
 ## Caches
 
 | # | Open item |
 | --- | --- |
-| 83 | The cache's own undo history is never called, so Undo doubles the hit, miss and eviction counters. |
-| 162 | `fence.i` does not make stores to code visible: the I-cache is never invalidated, and the pipelines do not flush what they already fetched. |
 | 130 | A no-write-allocate store miss reaches the next level as four byte writes, so L2 counts four misses (asked, not decided). |
 | 131 | `CacheConfig::lineCount` holds the number of sets, and the UI's "2^n Lines" sets it. Only the label and field name are wrong. |
 | 132 | The pipelines count wrong-path instruction fetches in the instruction cache (what hardware does; recorded). |
 | 133 | There is no random replacement policy. |
 | 160 | The hit rate is a fraction (0 to 1) in the engine. Any future display or export must convert it before adding "%". |
+| 163 | Undo past a cache reconfigure is exact for the program, not for the cache counters: the reconfigured cache's counts and lines are not those of an uninterrupted run (accepted for now). |
+| 164 | Undo does not rewind a custom (Lua) policy's own script state, or the last access the Cache tab's live view shows (minor). |
 
 ## Circuit diagram
 
@@ -85,6 +83,8 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 | 50 | The label index and the lexer disagree about which token is the reference on one kind of malformed line. |
 | 88 | Every theme fills a Disabled palette group that the stylesheet makes unreachable. |
 | 151 | A long timing-grid jump takes 1.7 s; the 1 s target is not met. |
+| 171 | In the window, a pause, a stage highlight and a run error name expanded lines, which differ from the Input pane's after a custom pseudo-instruction that expands to several lines. |
+| 175 | In the window, a breakpoint below the last instruction (a trailing comment or blank line) pauses at the first instruction. |
 | 10 | Ribbon buttons are not in the keyboard tab chain *(design limit)*. |
 | 11 | The window cannot be narrower than 849 px *(design limit)*. |
 | 14 | Ribbon separators are below 3:1 contrast on purpose *(design limit)*. |
@@ -107,8 +107,9 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 | 91 | A `MemoryTab` that is never shown has one row, and a test can mistake that for centring. |
 | 92 | A rewritten `.ui` file can be skipped by the next incremental build. The workaround is a second build. |
 | 118 | The out-of-tree livesweep and modelsweep gates cannot see flags or cycles. Those gates were not imported into `verification/`. |
-| 134 | `examples/cache_test_simple.asm` never ends: it closes on a self-loop, kept in place by request. |
-| 150 | The GUI tests flake under `ctest -j`, because they share `test/vm_state/temp.asm`. Run the suite serially. |
+| 169 | A test process can leave its settings sandbox behind in the temporary directory: one theme test does, once per suite run (minor). |
+| 173 | A test that runs a program on its own thread can hang the whole suite: `RunThread` joins a run without stopping it, and no test has a time limit. |
+| 174 | On Windows, the tests' state and temporary directories can be misnamed when the temporary directory's path is not ASCII (not measured). |
 
 ## Not listed, and why
 

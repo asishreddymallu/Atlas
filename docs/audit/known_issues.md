@@ -146,7 +146,7 @@ Recorded because they changed reported columns on directive lines.
 
 ---
 
-## 8. A custom pseudo-instruction whose expansion uses ", " is silently skipped
+## 8. FIXED: A custom pseudo-instruction is silently skipped when its expansion, or a use of it, has ", "
 
 - **Where**: `src/custom_pseudo_manager/custom_pseudo_manager.cpp`, the
   expansion loop in `expandPseudoInstruction` (the `badExpansion` guard).
@@ -172,9 +172,62 @@ Recorded because they changed reported columns on directive lines.
   which expands to `addi sp, sp, -8` / `sd t0, 0(sp)` as intended - note that
   the generator re-emits operands joined with `", "`, the very spacing it
   refuses to accept as input.
-- **Status**: not fixed. The guard is meant to reject genuinely malformed
-  templates such as consecutive commas; it should trim pieces before testing
-  for emptiness rather than treating a trailing comma as malformed.
+- **Status**: FIXED in Phase 1c (`fix(pseudo): a custom pseudo-instruction
+  written with ", " expands`). Before that it was open: the guard is meant to
+  reject genuinely malformed templates such as consecutive commas, and it
+  treated a trailing comma as malformed.
+- **The use has the same defect (Phase 1c).** The argument loop
+  (`badArgs`) splits the use on whitespace and then each piece on `,` with
+  `Qt::KeepEmptyParts`. So `x3,` gives `["x3", ""]`, the empty piece counts
+  as a malformed argument, and the line is returned unchanged. Measured
+  with `myadd r1, r2` defined as `add x10 r1 r2`:
+
+  | Use | Expanded to |
+  |---|---|
+  | `myadd x3 x4` | `add x10, x3, x4` |
+  | `myadd x3,x4` | `add x10, x3, x4` |
+  | `myadd x3, x4` | `myadd x3, x4`, unchanged |
+
+  This is why the two `CustomPseudoManagerTest` tests disabled for a
+  namespace typo still failed once the typo was fixed. Their expected
+  strings also had no commas, while the expander joins operands with `", "`.
+- **The Add dialog had it too.** `parse()` splits a typed template the
+  same way, so saving `add x10, r1, r2` failed with "Invalid expansion:
+  empty operand (consecutive commas?)".
+- **Fixed in Phase 1c.** One helper, `appendOperands()`, now splits every
+  operand list: the use's arguments, the saved template, and the template
+  `parse()` reads from the dialog. A comma that ends a token leaves an
+  empty last piece, which is dropped. Any other empty piece is a missing
+  operand: a real double comma. A double comma in a use or in a template
+  is now refused:
+  - the use is left as written even when the arguments still number
+    right (`myadd x3,x4,,` used to expand);
+  - a bad template line leaves the use as one line, where the earlier
+    template lines used to be expanded in front of it.
+
+  The declaration's own argument list is not checked this way. `parse()`
+  splits it on spaces and commas together, dropping empty pieces, so its
+  "empty argument (consecutive commas?)" check never fires: measured in
+  the PR #3 review, `myadd r1,,r2` is accepted and saved as `myadd r1, r2`.
+
+  | | before | after |
+  |---|---|---|
+  | `myadd x3, x4` | unchanged | `add x10, x3, x4` |
+  | `push t0`, with the template above | unchanged | `addi sp, sp, -8` / `sd t0, 0(sp)` |
+  | dialog template `add x10, r1, r2` | refused | saved |
+  | `myadd x3,,x4` | unchanged | unchanged |
+  | `myadd x3,x4,,` | `add x10, x3, x4` | unchanged |
+  | template `add x10 r1 r2` / `add x11,,r1 r2` | `add x10, x3, x4` / `myadd x3 x4` | `myadd x3 x4` |
+
+  `test/pseudo_inst_test.cpp`: the two tests re-enabled with the `", "`
+  strings, plus `RejectsADoubleCommaBetweenArguments`,
+  `AcceptsATemplateWrittenWithCommaSpace`,
+  `ExpandsASavedTemplateWrittenWithCommaSpace` and
+  `RejectsADoubleCommaInATemplate`. Before the fix every one of these
+  failed, except two checks in `RejectsADoubleCommaBetweenArguments`:
+  `myadd x3,,x4`, and `myadd x3, x4,,`, which passed only because `x3,`
+  already failed. A comma with a space before it (`x3 , x4`) still leaves
+  an empty first piece, so it is refused, as it was before.
 
 ---
 
@@ -6173,9 +6226,20 @@ This is what the hardware would do, so it is not called a bug. A lab that quotes
 
 ---
 
-## 134. `examples/cache_test_simple.asm` never ends
+## 134. FIXED: `examples/cache_test_simple.asm` never ends
 
-**Recorded (E8).** It ends with `end: beq x0, x0, end`, a self-loop, so Run does not return. It is kept in place, as asked. The cache-lab programs in `examples/cache_lab/` end by running off the end of the program.
+**Fixed in Phase 1c** (`fix(examples): three cache examples end with the exit ecall`). E8
+kept the self-loop, as asked then; Phase 1c asked for an exit. The program now ends with
+`addi a7, x0, 10` and `ecall`, the exit call, so a Run returns: 9 cycles on rvss, 13 on
+rv5-h-f. What it shows is unchanged: a store, then a miss and three hits on the same word
+(t2 to t5 hold 5 on every model but nh_nf, which handles no hazards). `cache_test_2.s` and
+`custom_policy_lfu_read_1000.s` (**166**) end the same way now.
+`ExamplesEnd.EveryExampleEndsWithinTheCycleCap` (`test/examples_terminate_test.cpp`) runs
+every program in `examples/` on all five models and fails if one is still running after
+40,000 cycles. Before the change it failed on exactly these three, on every model. The text
+below is the original finding.
+
+**Was recorded (E8).** It ends with `end: beq x0, x0, end`, a self-loop, so Run does not return. It is kept in place, as asked. The cache-lab programs in `examples/cache_lab/` end by running off the end of the program.
 
 ---
 
@@ -6481,9 +6545,39 @@ Earlier runs leave `test/vm_state/` behind, which hid it.
 calls `setupVmStateDirectory()` before it creates the first processor.
 Checked with the folder moved aside and in place.
 
-## 150. The GUI tests flake under `ctest -j`: they share `test/vm_state/temp.asm`
+## 150. FIXED: The GUI tests flake under `ctest -j`: they share `test/vm_state/temp.asm`
 
-**Open.** Every test process runs with working directory `test/`, and
+**Fixed in Phase 1c** (`fix(tests): each test process has its own vm_state and temporary
+directory`). `globals::setStateRoot()` (`src/common/globals.cpp`) sets `invokation_path` and
+every `vm_state/` path from one root, in one place. They still start at the working
+directory, so the app is unchanged (**64**). `test/test_main.cpp` gives each test process its
+own root and its own `TMPDIR`, inside the settings sandbox it already made per process. It
+also makes `vm_state/` there before any test runs, as `test/vm_state/` already existed: many
+tests assemble without making it, and the assembler writes its error dump there. A first try
+without that failed 174 tests (`Unable to open file: .../vm_state/errors_dump.json`). The
+temporary directory also covers five test files that wrote fixed names under `/tmp`
+(`atlas_map_errors.json`, `atlas_nav_errors.json`, `atlas_pe_*.s`, `atlas_*_errors.json`,
+`atlas_stream_parse_error_test.s`), which were shared the same way.
+
+Measured on a 24-thread machine:
+- **Before**, `ctest -j 8` three times on `main`: 3, 3 and 2 failures, 121 to 136 s each.
+  The failures were `GuiRunSmoke.EveryProgramRunsToTheEndWithTheRightRegisters` (nh_nf, h_f),
+  `GuiRunSmoke.SteppedToTheEndTheWindowKeepsTheFinalState` (nh_nf),
+  `TimingGridGui.TheGridIsTheHandDrawnDiagram/2`,
+  `CacheLabExpected.MeasuredInTheCacheTab` (dm1024 matmul_jik, stride_16), and
+  `ResetRace.AfterStopTheProcessorIsInTheResetState` twice, with
+  `Failed to parse file: .../test/vm_state/temp.asm`.
+- **After**, three runs in a row: 4,643/4,643 each, in 107, 108 and 107 s. Serially, 4,643/4,643
+  in 769 s. `test/vm_state/temp.asm` was not written during those runs, and no `/tmp/atlas_*`
+  file appeared.
+
+Tests: `TestIsolation.*` (`test/test_isolation_test.cpp`). Before the fix, three of its four
+tests failed: the two that check the directories are the process's own, and
+`TheVmStateDirectoryExistsBeforeAnyTestRuns`, against the first try. `scripts/test.sh` and the
+`linux-test` preset now run 8 at a time (`docs/TESTING.md`). A test process can still leave an
+empty sandbox behind (**169**). The text below is the original finding.
+
+**Was open.** Every test process runs with working directory `test/`, and
 `invokation_path` is the working directory, so all of them share
 `test/vm_state/`. A Run in the window writes the editor's text to
 `temp.asm` and assembles it back (`main_window.cpp`, around line 1039);
@@ -6818,9 +6912,25 @@ are not in a step's record:
 
 ---
 
-## 165. On a pipeline, a breakpoint after a flushing instruction pauses twice
+## 165. FIXED: On a pipeline, a breakpoint after a flushing instruction pauses twice
 
-**Open, for a later phase.** The pipelines test breakpoints at **fetch**.
+**Fixed in Phase 1c** (`fix(breakpoints): a breakpoint after a flushing instruction pauses
+once`). A pipeline still tests a breakpoint when its instruction is about to be fetched, but
+not while an older `ebreak`, `ecall`, CSR instruction or `fence.i` is in ID to WB
+(`RV5StageVM_Base::nextFetchWillBeRefetched()`). That instruction flushes every younger one
+when it retires and refetches from its pc + 4, so the fetch would be discarded and made
+again: only the refetch pauses, once, as on rvss. `TakeBreakpointHit()` takes this as
+`willBeRefetched` and leaves the breakpoint armed for the refetch. A taken branch or a jump
+is different: what it flushes is fetched again only when it is also the target (**168**).
+Execution is unchanged: every example on every model gives the same cycles, exit and
+registers as before the fix (290 `atlas-cli` runs). Tests: `BreakpointAfterFlush.*`
+(`test/breakpoint_after_flush_test.cpp`,
+all five models: after an `ecall`, a CSR instruction and `fence.i`, two after an `ecall`,
+and after an `ebreak`), which paused twice on every pipeline before the fix. The two
+`EbreakRuns` tests named below now expect the rvss pauses on every model. The text below is
+the original finding.
+
+**Was open, for a later phase.** The pipelines test breakpoints at **fetch**.
 An instruction that flushes the younger stages (`ebreak`, `ecall`, a CSR
 instruction, `fence.i`, a taken branch) discards instructions already
 fetched, and they are fetched again. A breakpoint on one of those
@@ -6832,9 +6942,18 @@ pause when the instruction reaches ID (or retires), not at fetch.
 
 ---
 
-## 166. `cache_test_2.s` and `custom_policy_lfu_read_1000.s` never end
+## 166. FIXED: `cache_test_2.s` and `custom_policy_lfu_read_1000.s` never end
 
-**Open, for Phase 1c (`fix/tests`).** Found in the Phase 1b re-check of
+**Fixed in Phase 1c**, in the same commit as **134**. Both end with the exit call (`a7` = 10,
+`ecall`) where they had `end: beq x0, x0, end`, and compute what they did before.
+`cache_test_2.s` leaves the sequential sum, 523,776, in t3 and the strided sum, 32,256, in
+t6 on rvss, h_nf and h_f. It takes 9,548 cycles on rvss and 22,280 on h_nf, now the longest
+run of any example. `custom_policy_lfu_read_1000.s` loads 111, 222, 333, 111 and 222 into
+t2 to t6 on every model but nh_nf. `CustomPolicyTest`, which steps it only until t6 is
+loaded, is unchanged. A batch `atlas-cli` run of either now ends with `VM_EXIT` on every
+model. The text below is the original finding.
+
+**Was open, for Phase 1c (`fix/tests`).** Found in the Phase 1b re-check of
 **56**: both examples end in an intended infinite loop, so a batch
 `atlas-cli` run of them only stops at its timeout. Like
 `cache_test_simple.asm` (**134**), they should end with an exit `ecall`,
@@ -6864,3 +6983,202 @@ is blocked inside `run`. Measured on `fix/runtime`, rvss: `load`,
 hangs until killed. An `ebreak` does not hang, because the CLI goes on
 past it (`ContinuePastEbreaks`). Fix idea: print the breakpoint and return
 to the prompt, so that `run` or `step` continues from there.
+
+---
+
+## 168. On a pipeline, a breakpoint behind a taken branch or a jump pauses on an instruction that never runs
+
+**Open, recorded in Phase 1c (`fix/tests`); the pause now says so.** A pipeline tests a
+breakpoint when its instruction is about to be fetched. Behind a taken branch or a jump,
+that instruction is fetched, then flushed, and unless it is also the target it never runs.
+rvss never reaches it, so it does not pause there. At the fetch a pipeline cannot always
+know: a branch in IF/ID or ID/EX is resolved only in MEM. Measured in Phase
+1c: a breakpoint on the instruction after `beq x0, x0, T` or `jal x0, T` pauses once on
+every pipeline, with that instruction never run, and never on rvss.
+
+Since Phase 1c the window's run status and the `atlas-cli` REPL say so for such a pause:
+`Paused at line N (fetched; may be flushed by the branch)`, or `... by the jump`
+(`ProcessorBase::NextFetchRisk()`, `ProcessorManager::breakpointPauseStatus()`). It says
+"may": a branch not yet resolved may not be taken. Any other breakpoint pause reads as
+before.
+
+Until the PR #3 review the pause also said "may be flushed" on a branch or jump target,
+which runs. Measured at `47e08ae`: a breakpoint on the target of a `jal x0, T` that skips
+one line, or of a taken `beq` that skips two, paused once on every pipeline, said the line
+may be flushed, and the line then ran. That pause came before the step that takes the
+branch or jump. That step redirects the PC and fetches nothing, and the PC was the target.
+Now the run does not test a breakpoint before such a step
+(`RV5StageVM_Base::fetchRedirectsNextStep()`): a target pauses at its own fetch, and a
+line skipped before it is fetched no longer pauses at all, as on rvss. At `47e08ae` a
+breakpoint two lines behind a jump, or three behind a taken branch, paused once, and one
+three lines past a loop's backward branch paused on every pass. `NextFetchRisk()` also
+follows targets: a branch or jump whose target lies past it and no further than the PC
+goes on to the PC whether it is taken or not, so that pause reads as any other. A `jalr`'s
+target needs a register, so a line fetched behind a `jalr` is always said to be risky. A
+breakpoint on the line after a `call` pauses twice on a pipeline: when that line is
+fetched behind the call, where it says it may be flushed, and when the function returns
+to it, where it reads as any other. Tests: `BreakpointAfterFlush.*` (all five models:
+behind a taken branch, two behind it, behind a jump; no pause two behind a jump or three
+behind a taken branch; one plain pause on the target of a jump and of a taken branch),
+`GuiRunSmoke.ABreakpointBehindATakenBranchSaysItMayBeFlushed`,
+`CliSmoke.TheReplSaysABreakpointBehindAJumpMayBeFlushed` and
+`CliSmoke.TheReplPausesOnceAtAJumpTarget`.
+
+Corrected in the PR #3 review: this entry said that, unlike **165**, nothing fetches such an
+instruction again. That is wrong when the instruction is also the target. A taken branch
+that skips one line is still in EX when its target is first fetched, as the line after the
+skipped one; the branch flushes that fetch, and the target is fetched again. Measured at
+`47e08ae`, every pipeline paused on both fetches, first saying the line may be flushed, then
+as any other; so did a breakpoint on the line after that target, and one on the line after
+a `jal` to the next line. rvss paused once. The fix above removed these double pauses: the
+step that takes the branch or jump is not checked, so nothing re-arms the breakpoint between
+its first pause and the refetch. One case is left. A taken branch to the very next line is
+in ID when that line is first fetched, and the run moves past the line, an ordinary step
+that re-arms the breakpoint, before the branch is resolved: a pipeline still pauses on both
+fetches there, both times as any other breakpoint. Tests:
+`BreakpointAfterFlush.AFetchedTargetOneLinePastATakenBranchPausesOnce`,
+`.TheLineAfterThatTargetPausesOnce` and `.AJumpToTheNextLinePausesOnce` (all five models;
+each paused twice on every pipeline at `47e08ae`), and
+`.ABranchToTheNextLinePausesTwiceOnAPipeline`, which pins the case left. Fix idea: test a
+breakpoint when its instruction reaches ID or retires, not when it is fetched.
+
+---
+
+## 169. A test process can leave its settings sandbox behind in the temporary directory
+
+**Open, minor; found in Phase 1c (`fix/tests`).** `test/test_main.cpp` gives each test
+process a sandbox, `atlas-test-XXXXXX` in the system temporary directory, and removes it
+when `main()` returns. `ThemeCatalogue.ThemesAreListedDarkThenLightByName` leaves it
+behind, holding only `config/Atlas/Atlas.conf` with `[theme] id=zed-theme`: one directory
+per suite run. `ThemeManager::installTheme()` saves each theme it installs through
+`AppSettings`, a static singleton holding a `QSettings`. The test never returns to the
+event loop, so the last save (`zed-theme`, the last theme file by name) is still pending
+when `main()` returns. `QSettings` writes pending changes when it is destroyed, at static
+destruction, after the sandbox is gone, so it makes the directory again. This predates
+Phase 1c: the sandboxes of earlier runs, then named `atlas-test-config-XXXXXX`, hold the
+same file. A test process that is killed or crashes also leaves its sandbox, with the
+seeded `Atlas.conf` in it, as nothing runs to remove it. No test reads a sandbox it did
+not make, so runs are not affected. Fix idea: flush `AppSettings` (a `sync()`) in
+`test_main` before the sandbox goes.
+
+---
+
+## 170. FIXED: In the window, a breakpoint after a multi-line custom pseudo-instruction pauses on an earlier instruction
+
+**Fixed in the PR #3 review** (`fix(breakpoints): a breakpoint after a multi-line
+pseudo-instruction pauses on its own line`). The window assembles the expanded text:
+`MainWindow::tryParseAndLoadProgram()` expands the custom pseudo-instructions
+(`customPseudoManager::expandPseudoInstruction()`) and assembles the result, so the line
+numbers in the `AssembledProgram` are expanded lines. So are the lines
+`ProcessorBase::SetBreakpoints()` looks up in `line_number_instruction_number_mapping`. The
+window handed the VM the Input pane's source lines. A pseudo-instruction that expands to n
+lines moved every breakpoint after it n - 1 instructions earlier: with a two-line
+pseudo-instruction on line 2, a breakpoint on line 3 paused before the pseudo-instruction's
+second line, on all five models. Since the fix to **8** a use written with ", " expands, so
+a common spelling reached it. The window now hands the VM
+`EditorTab::breakpointsForExpandedView()`: each breakpoint's first expanded line, where the
+Expanded pane puts its dot (`docs/design/editor_shortcuts.md`). `atlas-cli` does not expand
+custom pseudo-instructions, so the REPL was not affected. Test:
+`GuiRunSmoke.ABreakpointAfterAMultiLinePseudoInstructionPausesOnItsOwnLine` (all five
+models), which paused before expanded line 3 before the fix. The line numbers the window
+shows for a pause are still expanded lines (**171**).
+
+---
+
+## 171. In the window, a pause, a stage highlight and a run error name expanded lines
+
+**Open, found in the PR #3 review.** The window's line numbers for a loaded program come
+from `AssembledProgram::instruction_number_line_number_mapping`, which is built from the
+expanded text (**170**), and nothing maps them back to the lines the user wrote.
+`ProcessorManager::updateEditorHighlight()` gives each stage's line, and
+`EditorTab::highlightLines()` puts it on the Input pane unchanged (and on the Expanded pane,
+where it is right). `ProcessorManager::lineOfPc()`, behind `Paused at ebreak (line N)` and
+`Paused at line N (fetched; may be flushed by ...)`, and
+`ProcessorManager::resolveCurrentSourceLine()`, behind the line a run error marks, read the
+same mapping. After a custom pseudo-instruction that expands to n lines, each names a line
+n - 1 further down the Input pane than the one it means. With no multi-line
+pseudo-instruction the two numberings agree. The diagnostics already map back
+(`EditorTab::mappedOriginalLine()`). Fix idea: map these lines with `mappedOriginalLine()`
+before they reach the Input pane or the status.
+
+---
+
+## 172. A custom pseudo-instruction after a label or before a comment on its line is not expanded
+
+**Open, found in the PR #3 review.** `customPseudoManager::expandPseudoInstruction()` reads
+each line as raw text: the first whitespace-separated token is the instruction's name and
+every other token an argument. A label in front of the use is taken as the name, so the line
+is not recognised. A comment after the use adds its words to the arguments, so they do not
+number right and the line is left as written. The assembler then reports the
+pseudo-instruction itself. The lexer ends a line at `#` or `;` (`lexer.cpp:429`) and reads
+`name:` as a label; the expander does neither. Measured with `two r1, r2` defined as
+`addi r1, x0, 1` / `addi r2, x0, 2`, by assembling what the expander returned:
+
+| Line | Expanded to | Assembler |
+|---|---|---|
+| `two t0, t3` | the two `addi` lines | assembles |
+| `two t0, t3 # note`, `two t0, t3# note`, `two t0, t3 ; note` | unchanged | `Unexpected token: two` |
+| `loop: two t0, t3`, `loop:two t0, t3` | unchanged | `Unexpected token: two` |
+| `two t0,t3#note`, `two t0,t3;note` | `addi t0, x0, 1` / `addi t3#note, x0, 2` | `Invalid syntax` on the second line |
+| `# two t0, t3` | unchanged | assembles (a comment) |
+
+The expander runs in the window (`MainWindow::tryParseAndLoadProgram()`), the Expanded pane
+(`EditorTab`), the language service and the scheduler's reorder gate. `atlas-cli` does not
+expand custom pseudo-instructions. Fix idea: take a leading `label:` and a trailing comment
+off the line before matching, and put them back around the expansion (the label on its
+first line).
+
+---
+
+## 173. A test that runs a program on its own thread can hang the whole suite
+
+**Open, found in the PR #3 review.** `RunThread` (`test/run_pause_support.h`), which
+`ebreak_test.cpp` and `breakpoint_after_flush_test.cpp` use, runs `Run()` on a thread of its
+own, and its destructor joins that thread without stopping the run. When a test finds that
+the run did not finish in time (`finishesWithin()` is false), the scope it leaves waits in
+the destructor for a run that may never end, and the failure is never reported. Nothing
+limits a test's time: `gtest_discover_tests` sets no `TIMEOUT`, the project does not
+`include(CTest)` (whose `DART_TESTING_TIMEOUT` defaults to 1500 s), and neither
+`scripts/test.sh` nor the presets pass `--timeout`. So the test process, and the ctest run
+with it, hangs. Measured in the PR #3 review with a scratch test (not committed) that ran
+`loop: jal x0, loop` on rvss: `finishesWithin(200ms)` was false, the destructor never
+returned, and `timeout 20` killed the process after 20 s. The `RunThread` in
+`state_race_test.cpp` stops the run first (`ProcessorManager::stop()`) and does not hang.
+Fix idea: call `RequestStop()` in `~RunThread()` when the run has not finished, as
+`state_race_test.cpp` does, and give the tests a `TIMEOUT`, so that a hang fails one test.
+
+---
+
+## 174. On Windows, the tests' state and temporary directories can be misnamed
+
+**Open, found in the PR #3 review; not measured (no Windows build here).** Since **150**,
+`test/test_main.cpp` gives each test process its own state root and temporary directory,
+inside its settings sandbox under the system temporary directory. It passes them on as UTF-8
+bytes: `globals::setStateRoot(stateRoot.toStdString())`, and on Windows
+`qputenv("TMP"/"TEMP", tempDir.toUtf8())`. On Windows a `std::filesystem::path` made from a
+narrow string, and the narrow environment, use the ANSI code page. So when the temporary
+directory's path has a character outside ASCII (for example in the user name), the tests can
+fail to make `vm_state/`, or write outside the sandbox. `test/test_isolation_test.cpp` reads
+the sandbox back the same way (`qgetenv(...).toStdString()`). The application is not
+affected: its state root is `std::filesystem::current_path()` (`globals.cpp`). On Linux and
+macOS the bytes are read as UTF-8 and the paths are right. Fix idea: make the path from
+UTF-16 (`std::filesystem::path(stateRoot.toStdU16String())`), and on Windows set `TMP` and
+`TEMP` through the wide environment (`_wputenv_s`).
+
+---
+
+## 175. In the window, a breakpoint below the last instruction pauses at the first instruction
+
+**Open, found in the PR #3 review.** The assembler maps each line up to the last
+instruction to one: a comment, a blank line or a label maps to the next instruction, and a
+breakpoint there pauses on it. A line after the last instruction, such as a trailing comment
+or blank line, is not in `line_number_instruction_number_mapping`.
+`ProcessorBase::SetBreakpoints()`, which the window uses, sends such a line to instruction 0
+("as operator[] gave"), so the run pauses at the program's first instruction. The window lets
+a breakpoint be set on any line of the text (`Editor::toggleBreakpointAtLine()`); `atlas-cli`
+refuses such a line (`ProcessorBase::AddBreakpoint()`: "Invalid line number"). Measured in
+the PR #3 review with a scratch test (not committed) on `addi x5, x0, 7` / `addi x6, x0, 9`
+/ `# c` / a blank line / `next:` / `addi x7, x0, 11` / `# end`: the map is 1→0, 2→1, 3→2,
+4→2, 5→2, 6→2, with nothing for line 7. A breakpoint on line 7 paused once on all five
+models, before any instruction retired and with x5 still 0. Fix idea: leave such a line out
+of the VM's list, as `AddBreakpoint()` does, rather than give it an address.

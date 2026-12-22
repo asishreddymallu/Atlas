@@ -11,6 +11,11 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 
+#include "common/globals.h"
+#include "utils/utils.h"
+
+#include <exception>
+
 namespace
 {
 /**
@@ -42,7 +47,8 @@ namespace
  * AND lets the starting state be chosen.
  *
  * The directory is per-process and removed when main() returns, so two
- * runs never share state either.
+ * runs never share state either. It also holds the process's vm_state/
+ * and temporary directory (see main()).
  */
 bool seedSandboxConfig(const QString &configHome)
 {
@@ -85,7 +91,7 @@ int main(int argc, char *argv[])
 
     // ── Settings sandbox. Before QApplication, and before anything can
     //    construct the AppSettings singleton.
-    QTemporaryDir sandbox(QDir::tempPath() + "/atlas-test-config-XXXXXX");
+    QTemporaryDir sandbox(QDir::tempPath() + "/atlas-test-XXXXXX");
     if (!sandbox.isValid())
     {
         QTextStream(stderr) << "could not create a settings sandbox; refusing to "
@@ -108,6 +114,40 @@ int main(int argc, char *argv[])
     qputenv("XDG_CACHE_HOME", cacheHome.toUtf8());
     QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, configHome);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, configHome);
+
+    // ── State and temporary files, per process (known_issues 150). ctest
+    //    runs every test as its own process, all in test/. vm_state/ (the
+    //    editor's program in temp.asm, the dumps, config.ini) followed the
+    //    working directory, so they all shared test/vm_state/, and under
+    //    `ctest -j` one process could rewrite temp.asm between another's
+    //    write and read. Tests that write a fixed name under the temporary
+    //    directory shared it the same way. Both now live in this sandbox
+    //    and go with it.
+    const QString stateRoot = sandbox.path() + "/state";
+    const QString tempDir   = sandbox.path() + "/tmp";
+    if (!QDir().mkpath(stateRoot) || !QDir().mkpath(tempDir))
+    {
+        QTextStream(stderr) << "could not create the per-process state and temporary "
+                               "directories\n";
+        return 2;
+    }
+    Atlas::globals::setStateRoot(stateRoot.toStdString());
+    // Made now, as test/vm_state/ already was: many tests assemble without
+    // making it first, and the assembler writes its error dump there.
+    try
+    {
+        Atlas::setupVmStateDirectory();
+    }
+    catch (const std::exception &e)
+    {
+        QTextStream(stderr) << "could not create the per-process vm_state: " << e.what() << "\n";
+        return 2;
+    }
+    qputenv("TMPDIR", tempDir.toUtf8()); // std::filesystem and QDir::tempPath() on Unix
+#ifdef _WIN32
+    qputenv("TMP", tempDir.toUtf8());
+    qputenv("TEMP", tempDir.toUtf8());
+#endif
 
 #if defined(__SANITIZE_THREAD__) || defined(ATLAS_TEST_CLANG_TSAN)
     // Race-detector build (ATLAS_TSAN): an input-method plugin such as ibus
