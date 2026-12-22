@@ -225,6 +225,12 @@ if(ATLAS_BUILD_VERIFICATION)
     include(verification/probes/probes.cmake)
 endif()
 
+# The README's demo GIF (scripts/make_demo_gif.sh). Off by default.
+option(ATLAS_DEMO_CAPTURE "Build atlas_demo_capture, which captures the README's demo frames" OFF)
+if(ATLAS_DEMO_CAPTURE)
+    include(tools/demo_capture/demo_capture.cmake)
+endif()
+
 
 if(ENABLE_TESTS)
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
