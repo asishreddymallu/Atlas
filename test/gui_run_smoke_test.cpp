@@ -605,6 +605,39 @@ TEST_P(GuiRunSmoke, ARunPausesOnAnEbreakAndNamesItsLine)
     EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
 }
 
+// The pause status says where the run stopped. Undo moves the processor
+// away from there, as Step does, so it puts back the status the run had.
+TEST_P(GuiRunSmoke, UndoAfterAnEbreakPausePutsTheRunStatusBack)
+{
+    Window w;
+    ASSERT_TRUE(w.ready());
+    ASSERT_NE(w.pause, nullptr) << "no Pause action";
+    w.use(typeNamed(GetParam()));
+    w.editor->setPlainText(QString::fromUtf8(kEbreakProgram));
+    QApplication::processEvents();
+    QLabel *status = runStatus(w.window);
+    ASSERT_NE(status, nullptr);
+    w.run->trigger();
+    ASSERT_TRUE(waitUntil([&] { return w.pause->text() == "Resume"; }))
+        << "the run never paused on the ebreak";
+    spin(50);
+    ASSERT_EQ(status->text().toStdString(), "Paused at ebreak (line 3)");
+
+    ASSERT_TRUE(w.undo->isEnabled());
+    w.undo->trigger();
+    spin(50);
+    EXPECT_EQ(status->text().toStdString(), "Running") << "Undo left the pause status";
+    w.redo->trigger();
+    spin(50);
+    EXPECT_EQ(status->text().toStdString(), "Running") << "after Redo";
+
+    w.pause->trigger(); // Resume
+    ASSERT_TRUE(waitUntil([&] { return w.debug->isEnabled() && w.run->text() == "Run"; }));
+    EXPECT_EQ(w.gpr(t1r), 7u);
+    EXPECT_EQ(status->text().toStdString(), "Program finished");
+    EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
+}
+
 // known_issues 168: on a pipeline, a breakpoint behind a taken branch pauses
 // when its instruction is fetched, though the branch then flushes it; rvss
 // never reaches it. The status says the instruction may be flushed.
@@ -906,3 +939,49 @@ TEST_P(GuiRunSmoke, SteppingOntoAReadAsksForInputInsteadOfFreezing)
 }
 
 INSTANTIATE_TEST_SUITE_P(AllModels, GuiRunSmoke, ::testing::ValuesIn(allModelNames()), paramName);
+
+// A Step that would serve a read with no input waits for the line, and runs
+// when it is entered. Like any other step, it puts back the status the run
+// had before the pause. Only rvss gets here straight from a pause: after an
+// ebreak a pipeline refetches the ecall, and the plain steps that bring it to
+// writeback put the status back first.
+TEST(GuiRunStatus, AStepHeldForInputPutsTheRunStatusBack)
+{
+    const char *program = ".data\n"
+                          "buf: .dword 0\n"
+                          ".text\n"
+                          "    lui a1, 0x10000\n"
+                          "    addi a0, x0, 0\n"
+                          "    addi a2, x0, 8\n"
+                          "    addi a7, x0, 63\n"
+                          "    ebreak\n" // line 8
+                          "    ecall\n"
+                          "    ld t0, 0(a1)\n";
+    Window w;
+    ASSERT_TRUE(w.ready());
+    ASSERT_NE(w.pause, nullptr) << "no Pause action";
+    w.use(ProcessorType::RVSS);
+    w.editor->setPlainText(QString::fromUtf8(program));
+    QApplication::processEvents();
+    QLabel *status = runStatus(w.window);
+    ASSERT_NE(status, nullptr);
+    w.run->trigger();
+    ASSERT_TRUE(waitUntil([&] { return w.pause->text() == "Resume"; }))
+        << "the run never paused on the ebreak";
+    spin(50);
+    ASSERT_EQ(status->text().toStdString(), "Paused at ebreak (line 8)");
+
+    w.step->trigger(); // the read: it asks for the line instead
+    ASSERT_TRUE(waitUntil([&] { return inputOffered(w.window); }))
+        << "the step onto the read did not ask for input";
+    EXPECT_EQ(status->text().toStdString(), "Paused at ebreak (line 8)") << "nothing has run yet";
+    typeAndEnter(inputLine(w.window), "7");
+    spin(50);
+    EXPECT_EQ(w.gpr(10), 1u) << "the held step did not serve the read";
+    EXPECT_EQ(status->text().toStdString(), "Running") << "the held step left the pause status";
+
+    w.pause->trigger(); // Resume
+    ASSERT_TRUE(waitUntil([&] { return w.debug->isEnabled() && w.run->text() == "Run"; }));
+    EXPECT_EQ(w.gpr(5), 0x37u);
+    EXPECT_EQ(status->text().toStdString(), "Program finished");
+}

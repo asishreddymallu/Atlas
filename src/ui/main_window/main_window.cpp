@@ -298,6 +298,7 @@ void MainWindow::setUpProblemsDock()
                 if (m_stepAwaitingInput)
                 {
                     m_stepAwaitingInput = false;
+                    restoreRunStatusAfterPause();
                     m_processorManager->step();
                 }
             });
@@ -580,8 +581,19 @@ void MainWindow::setUpExecutionActions()
                 restoreRunStatusAfterPause();
                 m_processorManager->step();
             });
-    connect(m_undoAction, &QAction::triggered, this, [this]() { m_processorManager->undo(); });
-    connect(m_redoAction, &QAction::triggered, this, [this]() { m_processorManager->redo(); });
+    // Undo and Redo move the processor away from where it paused, as Step does.
+    connect(m_undoAction, &QAction::triggered, this,
+            [this]()
+            {
+                restoreRunStatusAfterPause();
+                m_processorManager->undo();
+            });
+    connect(m_redoAction, &QAction::triggered, this,
+            [this]()
+            {
+                restoreRunStatusAfterPause();
+                m_processorManager->redo();
+            });
 }
 
 void MainWindow::setUpRibbon()

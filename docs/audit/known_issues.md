@@ -198,12 +198,17 @@ Recorded because they changed reported columns on directive lines.
   operand list: the use's arguments, the saved template, and the template
   `parse()` reads from the dialog. A comma that ends a token leaves an
   empty last piece, which is dropped. Any other empty piece is a missing
-  operand: a real double comma. A double comma is now refused in every
-  case:
+  operand: a real double comma. A double comma in a use or in a template
+  is now refused:
   - the use is left as written even when the arguments still number
     right (`myadd x3,x4,,` used to expand);
   - a bad template line leaves the use as one line, where the earlier
     template lines used to be expanded in front of it.
+
+  The declaration's own argument list is not checked this way. `parse()`
+  splits it on spaces and commas together, dropping empty pieces, so its
+  "empty argument (consecutive commas?)" check never fires: measured in
+  the PR #3 review, `myadd r1,,r2` is accepted and saved as `myadd r1, r2`.
 
   | | before | after |
   |---|---|---|
@@ -7095,3 +7100,85 @@ n - 1 further down the Input pane than the one it means. With no multi-line
 pseudo-instruction the two numberings agree. The diagnostics already map back
 (`EditorTab::mappedOriginalLine()`). Fix idea: map these lines with `mappedOriginalLine()`
 before they reach the Input pane or the status.
+
+---
+
+## 172. A custom pseudo-instruction after a label or before a comment on its line is not expanded
+
+**Open, found in the PR #3 review.** `customPseudoManager::expandPseudoInstruction()` reads
+each line as raw text: the first whitespace-separated token is the instruction's name and
+every other token an argument. A label in front of the use is taken as the name, so the line
+is not recognised. A comment after the use adds its words to the arguments, so they do not
+number right and the line is left as written. The assembler then reports the
+pseudo-instruction itself. The lexer ends a line at `#` or `;` (`lexer.cpp:429`) and reads
+`name:` as a label; the expander does neither. Measured with `two r1, r2` defined as
+`addi r1, x0, 1` / `addi r2, x0, 2`, by assembling what the expander returned:
+
+| Line | Expanded to | Assembler |
+|---|---|---|
+| `two t0, t3` | the two `addi` lines | assembles |
+| `two t0, t3 # note`, `two t0, t3# note`, `two t0, t3 ; note` | unchanged | `Unexpected token: two` |
+| `loop: two t0, t3`, `loop:two t0, t3` | unchanged | `Unexpected token: two` |
+| `two t0,t3#note`, `two t0,t3;note` | `addi t0, x0, 1` / `addi t3#note, x0, 2` | `Invalid syntax` on the second line |
+| `# two t0, t3` | unchanged | assembles (a comment) |
+
+The expander runs in the window (`MainWindow::tryParseAndLoadProgram()`), the Expanded pane
+(`EditorTab`), the language service and the scheduler's reorder gate. `atlas-cli` does not
+expand custom pseudo-instructions. Fix idea: take a leading `label:` and a trailing comment
+off the line before matching, and put them back around the expansion (the label on its
+first line).
+
+---
+
+## 173. A test that runs a program on its own thread can hang the whole suite
+
+**Open, found in the PR #3 review.** `RunThread` (`test/run_pause_support.h`), which
+`ebreak_test.cpp` and `breakpoint_after_flush_test.cpp` use, runs `Run()` on a thread of its
+own, and its destructor joins that thread without stopping the run. When a test finds that
+the run did not finish in time (`finishesWithin()` is false), the scope it leaves waits in
+the destructor for a run that may never end, and the failure is never reported. Nothing
+limits a test's time: `gtest_discover_tests` sets no `TIMEOUT`, the project does not
+`include(CTest)` (whose `DART_TESTING_TIMEOUT` defaults to 1500 s), and neither
+`scripts/test.sh` nor the presets pass `--timeout`. So the test process, and the ctest run
+with it, hangs. Measured in the PR #3 review with a scratch test (not committed) that ran
+`loop: jal x0, loop` on rvss: `finishesWithin(200ms)` was false, the destructor never
+returned, and `timeout 20` killed the process after 20 s. The `RunThread` in
+`state_race_test.cpp` stops the run first (`ProcessorManager::stop()`) and does not hang.
+Fix idea: call `RequestStop()` in `~RunThread()` when the run has not finished, as
+`state_race_test.cpp` does, and give the tests a `TIMEOUT`, so that a hang fails one test.
+
+---
+
+## 174. On Windows, the tests' state and temporary directories can be misnamed
+
+**Open, found in the PR #3 review; not measured (no Windows build here).** Since **150**,
+`test/test_main.cpp` gives each test process its own state root and temporary directory,
+inside its settings sandbox under the system temporary directory. It passes them on as UTF-8
+bytes: `globals::setStateRoot(stateRoot.toStdString())`, and on Windows
+`qputenv("TMP"/"TEMP", tempDir.toUtf8())`. On Windows a `std::filesystem::path` made from a
+narrow string, and the narrow environment, use the ANSI code page. So when the temporary
+directory's path has a character outside ASCII (for example in the user name), the tests can
+fail to make `vm_state/`, or write outside the sandbox. `test/test_isolation_test.cpp` reads
+the sandbox back the same way (`qgetenv(...).toStdString()`). The application is not
+affected: its state root is `std::filesystem::current_path()` (`globals.cpp`). On Linux and
+macOS the bytes are read as UTF-8 and the paths are right. Fix idea: make the path from
+UTF-16 (`std::filesystem::path(stateRoot.toStdU16String())`), and on Windows set `TMP` and
+`TEMP` through the wide environment (`_wputenv_s`).
+
+---
+
+## 175. In the window, a breakpoint below the last instruction pauses at the first instruction
+
+**Open, found in the PR #3 review.** The assembler maps each line up to the last
+instruction to one: a comment, a blank line or a label maps to the next instruction, and a
+breakpoint there pauses on it. A line after the last instruction, such as a trailing comment
+or blank line, is not in `line_number_instruction_number_mapping`.
+`ProcessorBase::SetBreakpoints()`, which the window uses, sends such a line to instruction 0
+("as operator[] gave"), so the run pauses at the program's first instruction. The window lets
+a breakpoint be set on any line of the text (`Editor::toggleBreakpointAtLine()`); `atlas-cli`
+refuses such a line (`ProcessorBase::AddBreakpoint()`: "Invalid line number"). Measured in
+the PR #3 review with a scratch test (not committed) on `addi x5, x0, 7` / `addi x6, x0, 9`
+/ `# c` / a blank line / `next:` / `addi x7, x0, 11` / `# end`: the map is 1→0, 2→1, 3→2,
+4→2, 5→2, 6→2, with nothing for line 7. A breakpoint on line 7 paused once on all five
+models, before any instruction retired and with x5 still 0. Fix idea: leave such a line out
+of the VM's list, as `AddBreakpoint()` does, rather than give it an address.

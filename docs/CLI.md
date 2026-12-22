@@ -151,6 +151,13 @@ program. `CliSmoke.TheReplPausesOnAnEbreakAndRunGoesOn` and
 `CliSmoke.TheReplPausesOnABreakpointAndRunGoesOn` check this on all five
 processors.
 
+On a pipeline, a breakpoint on an instruction fetched behind a taken branch or
+a jump pauses at that fetch, though the branch or jump may then flush the
+instruction, and rvss never reaches it. That pause says so:
+`Paused at line N (fetched; may be flushed by the branch); 'run' goes on`, or
+`by the jump` (known_issues 168).
+`CliSmoke.TheReplSaysABreakpointBehindAJumpMayBeFlushed` checks it.
+
 Batch mode has no prompt to come back to, so an `ebreak` there prints
 
 ```

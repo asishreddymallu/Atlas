@@ -21,6 +21,7 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 | 71 | A single-precision value is zero-extended in an f register, not NaN-boxed. |
 | 77 | `li` of a large constant is a dependent chain that the no-hazard pipelines run without stalling. |
 | 113 | The RMM rounding mode (round to nearest, ties to max magnitude) is not implemented. |
+| 172 | A custom pseudo-instruction after a label or before a comment on its line is not expanded, and the assembler reports it. |
 
 ## Pipelines and timing
 
@@ -83,6 +84,7 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 | 88 | Every theme fills a Disabled palette group that the stylesheet makes unreachable. |
 | 151 | A long timing-grid jump takes 1.7 s; the 1 s target is not met. |
 | 171 | In the window, a pause, a stage highlight and a run error name expanded lines, which differ from the Input pane's after a custom pseudo-instruction that expands to several lines. |
+| 175 | In the window, a breakpoint below the last instruction (a trailing comment or blank line) pauses at the first instruction. |
 | 10 | Ribbon buttons are not in the keyboard tab chain *(design limit)*. |
 | 11 | The window cannot be narrower than 849 px *(design limit)*. |
 | 14 | Ribbon separators are below 3:1 contrast on purpose *(design limit)*. |
@@ -106,6 +108,8 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 | 92 | A rewritten `.ui` file can be skipped by the next incremental build. The workaround is a second build. |
 | 118 | The out-of-tree livesweep and modelsweep gates cannot see flags or cycles. Those gates were not imported into `verification/`. |
 | 169 | A test process can leave its settings sandbox behind in the temporary directory: one theme test does, once per suite run (minor). |
+| 173 | A test that runs a program on its own thread can hang the whole suite: `RunThread` joins a run without stopping it, and no test has a time limit. |
+| 174 | On Windows, the tests' state and temporary directories can be misnamed when the temporary directory's path is not ASCII (not measured). |
 
 ## Not listed, and why
 
