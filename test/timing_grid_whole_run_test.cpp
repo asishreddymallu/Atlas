@@ -16,6 +16,8 @@
 #include "ui/main_window/main_window.h"
 #include "ui/timing_grid/timing_grid.h"
 
+#include "timing_grid_test_support.h"
+
 #include <gtest/gtest.h>
 
 #include <QAction>
@@ -34,6 +36,7 @@
 #include <vector>
 
 using namespace Atlas;
+using Atlas::test_support::timing_grid::waitForGrid;
 
 namespace
 {
@@ -121,8 +124,7 @@ struct WholeRunWindow
         QApplication::processEvents();
         run->trigger();
         const bool done = waitUntil([this] { return debug->isEnabled() && run->text() == "Run"; }, 120000);
-        spin(30);
-        return done;
+        return done && waitForGrid(*panel);
     }
     bool jump(uint32_t cycle)
     {
@@ -248,7 +250,7 @@ TEST(TimingGridWholeRun, RowsAreInFetchOrderForManyRunLengths)
     }
     for (int i = 0; i < 3; ++i)
         w.undo->trigger();
-    spin(30);
+    ASSERT_TRUE(waitForGrid(*w.panel));
     EXPECT_EQ(w.grid().lastCycle, 34u);
     EXPECT_TRUE(inFetchOrder(w.grid())) << "after Undo";
 }
@@ -260,20 +262,21 @@ TEST(TimingGridWholeRun, IncrementalMatchesAFromScratchBuild)
     WholeRunWindow w;
     ASSERT_TRUE(w.ready());
     ASSERT_TRUE(w.debugStart(readExample("matmul_ijk")));
+    // Each check waits for the grid to catch up with the trace (a Step or
+    // Undo reaches it two event-loop turns later), then compares.
     auto check = [&](const char *what) {
+        EXPECT_TRUE(waitForGrid(*w.panel)) << what << ": the grid never caught up with the trace";
         const TimingGridData want = buildTimingGrid(w.manager()->trace().all(), w.manager()->currentProgram());
         EXPECT_TRUE(sameGrid(w.grid(), want)) << what << " at cycle " << w.panel->currentCycle();
     };
     for (int i = 0; i < 25; ++i)
     {
         w.step->trigger();
-        spin(5);
         check("step");
     }
     for (int i = 0; i < 7; ++i)
     {
         w.undo->trigger();
-        spin(5);
         check("undo");
     }
     ASSERT_TRUE(w.jump(240));

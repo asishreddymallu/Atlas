@@ -19,6 +19,8 @@
 #include "ui/main_window/main_window.h"
 #include "ui/timing_grid/timing_grid.h"
 
+#include "timing_grid_test_support.h"
+
 #include <gtest/gtest.h>
 
 #include <QAction>
@@ -42,6 +44,7 @@
 #include <vector>
 
 using namespace Atlas;
+using Atlas::test_support::timing_grid::waitForGrid;
 
 namespace
 {
@@ -122,8 +125,7 @@ struct GridWindow
         QApplication::processEvents();
         run->trigger();
         const bool done = waitUntil([this] { return debug->isEnabled() && run->text() == "Run"; });
-        spin(30); // the queued refresh
-        return done;
+        return done && waitForGrid(*panel); // the queued refresh
     }
     bool debugStart(const char *source)
     {
@@ -216,10 +218,10 @@ TEST_P(TimingGridGui, UndoRemovesTheLastColumn)
     ASSERT_TRUE(w.debugStart(kLoadUse));
     for (int i = 0; i < 5; ++i)
         w.step->trigger();
-    spin(30);
+    ASSERT_TRUE(waitForGrid(*w.panel));
     ASSERT_EQ(w.panel->view()->grid().columns(), 5);
     w.undo->trigger();
-    spin(30);
+    ASSERT_TRUE(waitForGrid(*w.panel));
     EXPECT_EQ(w.panel->view()->grid().columns(), 4);
     EXPECT_EQ(w.panel->currentCycle(), 4u);
     // The four columns left are the first four of the full drawing.
@@ -604,7 +606,7 @@ TEST(TimingGridExplainReset, ReloadingTheProgramClearsIt)
     ASSERT_TRUE(w.ready());
     ASSERT_FALSE(selectHfStall(w).isEmpty());
     ASSERT_TRUE(w.debugStart(kExplainProgram)); // reloads: back to cycle 0
-    spin(30);
+    ASSERT_TRUE(waitForGrid(*w.panel));
     EXPECT_TRUE(w.panel->explanation().isEmpty()) << w.panel->explanation().toStdString();
     EXPECT_EQ(w.panel->view()->selectedRow(), -1);
 }
@@ -617,14 +619,14 @@ TEST(TimingGridExplainReset, StoppingADebugRunClearsIt)
     ASSERT_TRUE(w.debugStart(kExplainProgram));
     for (int i = 0; i < 6; ++i)
         w.step->trigger();
-    spin(30);
+    ASSERT_TRUE(waitForGrid(*w.panel));
     int row = -1, col = -1;
     ASSERT_TRUE(findStalled(w.panel->view()->grid(), "addi x13", row, col));
     w.panel->view()->select(row, col);
     ASSERT_FALSE(w.panel->explanation().isEmpty());
     ASSERT_EQ(w.run->text(), "Stop");
     w.run->trigger(); // Stop resets the machine
-    spin(30);
+    ASSERT_TRUE(waitForGrid(*w.panel));
     EXPECT_TRUE(w.panel->explanation().isEmpty()) << w.panel->explanation().toStdString();
     EXPECT_EQ(w.panel->view()->selectedRow(), -1);
 }
@@ -637,7 +639,7 @@ TEST(TimingGridExplainReset, UndoPastTheSelectedCycleClearsIt)
     ASSERT_TRUE(w.debugStart(kExplainProgram));
     for (int i = 0; i < 7; ++i)
         w.step->trigger();
-    spin(30);
+    ASSERT_TRUE(waitForGrid(*w.panel));
     int row = -1, col = -1;
     ASSERT_TRUE(findStalled(w.panel->view()->grid(), "addi x13", row, col));
     const uint32_t selectedCycle = w.panel->view()->grid().firstCycle + col;
@@ -646,16 +648,13 @@ TEST(TimingGridExplainReset, UndoPastTheSelectedCycleClearsIt)
     ASSERT_FALSE(text.isEmpty());
     // One Undo that keeps the selected cycle keeps the sentence.
     w.undo->trigger();
-    spin(30);
+    ASSERT_TRUE(waitForGrid(*w.panel));
     ASSERT_GE(w.panel->currentCycle(), selectedCycle);
     EXPECT_EQ(w.panel->explanation(), text);
     // Undo until the selected cycle is gone.
     while (w.panel->currentCycle() >= selectedCycle)
-    {
         w.undo->trigger();
-        spin(10);
-    }
-    spin(30);
+    ASSERT_TRUE(waitForGrid(*w.panel));
     EXPECT_TRUE(w.panel->explanation().isEmpty()) << w.panel->explanation().toStdString();
     EXPECT_EQ(w.panel->view()->selectedRow(), -1);
 }
