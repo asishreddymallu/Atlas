@@ -2,6 +2,10 @@
 
 [![CI](https://github.com/asishreddymallu/Atlas/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/asishreddymallu/Atlas/actions/workflows/ci.yml)
 
+![A load-use hazard, stepped one cycle at a time on the five-stage pipeline with hazard detection and forwarding: the add waits in ID for the lw's data, a bubble goes down the pipe, and the timing grid explains the stall.](docs/images/demo_load_use.gif)
+
+*`examples/scheduler/load_use_original.s` on the five-stage pipeline with hazard detection and forwarding: the `add` waits one cycle in ID for the `lw`'s data. Made by `scripts/make_demo_gif.sh`.*
+
 Atlas is a RISC-V assembly simulator for learning programming and
 microarchitecture. You write RV64 assembly (I, M, F and D extensions), and run
 it on a single-cycle processor or on one of four five-stage pipelines. Then you
@@ -71,7 +75,7 @@ To build the packages yourself: `scripts/package_linux.sh` (Linux) or `scripts/p
 - for the tests: network access on the first configure, which fetches GoogleTest 1.14.0;
 - for the verification sweeps: Python 3.
 
-**Tested on:** Fedora 44 (x86_64) with GCC 16.2.1, Qt 6.11.2, CMake 4.3.0 and Ninja 1.13.2. No other platform was tested for this release. The `windows-*` presets in `CMakePresets.json` come from Kites, hard-code `D:/Qt` paths and are offered only on Windows; they were not tested.
+**Tested on:** Ubuntu 26.04 (x86_64) with GCC 15.2.0, Qt 6.10.2, CMake 4.2.3 and Ninja 1.13.2. CI builds and runs the whole suite on ubuntu-24.04 with Qt 6.9.2, the oldest Qt the build accepts, on every push and pull request to `main`. Version 1.0.0 was tested on Fedora 44. The `windows-*` presets in `CMakePresets.json` come from Kites, hard-code `D:/Qt` paths and are offered only on Windows; they were not tested.
 
 ## Build
 
@@ -105,7 +109,7 @@ Write or open a `.s` file in the Editor tab and press **Run** (or **Debug Run**,
 cmake --preset linux-test && cmake --build --preset linux-test && ctest --preset linux-test
 ```
 
-There are 4,756 tests, all passing. `scripts/test.sh` runs them 8 at a time, in about 2 minutes (a serial run takes about 14). See [docs/TESTING.md](docs/TESTING.md).
+There are 4,779 tests, all passing. `scripts/test.sh` runs them 8 at a time (`ctest -j 8`), in about 105 s on Ubuntu 26.04 with 24 hardware threads. See [docs/TESTING.md](docs/TESTING.md).
 
 ## Command line
 
@@ -137,14 +141,15 @@ The lab's expected hit, miss and eviction counts are measured and pinned by the 
 | `src/` | The simulator and the application: assembler, processor models, caches, scheduler, UI. |
 | `cli/` | The command-line simulator, `atlas-cli`. |
 | `main.cpp` | The application's entry point. |
-| `test/` | The GoogleTest suite (4,756 tests). |
+| `test/` | The GoogleTest suite (4,779 tests). |
 | `examples/` | Example programs: hazards, F/D, cache lab, scheduler demos, Lua replacement policies. |
 | `resources/` | Compiled-in resources: themes, icons, fonts, processor diagrams, instruction data. |
 | `external/` | Vendored Lua 5.5.0, for custom cache replacement policies. |
 | `verification/` | Independent oracles and sweeps that check the simulator from outside the test suite. |
 | `docs/` | Documentation; the index is [docs/README.md](docs/README.md). |
-| `scripts/` | Build, test, verification and submission scripts. |
-| `.github/` | The release workflow (runs on version tags only). |
+| `scripts/` | Build, test, verification, packaging and submission scripts, and the demo GIF's (`make_demo_gif.sh`). |
+| `tools/` | `demo_capture`, which captures the demo GIF's frames (built only with `-DATLAS_DEMO_CAPTURE=ON`). |
+| `.github/` | CI (`ci.yml`: build and test on every push and pull request to `main`) and the release workflow (`release.yml`, on version tags only). |
 
 ## Documentation
 
@@ -173,7 +178,7 @@ See [verification/README.md](verification/README.md), and [verification/RESULTS.
 
 ## Credits and licence
 
-- Atlas began as a fork of an earlier open-source RISC-V simulator (MIT licence). [NOTICE.md](NOTICE.md) names it, credits it, and points to the document describing the changes since the fork.
+- Atlas began as a fork of [Kites](https://github.com/hghit-harshit/Kites) v1.1.8 by hghit-harshit (MIT licence). [NOTICE.md](NOTICE.md) records the fork, and [docs/CHANGES_FROM_KITES.md](docs/CHANGES_FROM_KITES.md) says what came from Kites and what Atlas adds.
 - MIT licence; see [LICENSE.md](LICENSE.md).
 - Reordering scheduler by Nandan Nihal (CS25BTECH11014).
 - The six ported themes carry their own licences, listed in [docs/THEMES.md](docs/THEMES.md).
