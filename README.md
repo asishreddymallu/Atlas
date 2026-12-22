@@ -1,5 +1,7 @@
 # Atlas
 
+[![CI](https://github.com/asishreddymallu/Atlas/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/asishreddymallu/Atlas/actions/workflows/ci.yml)
+
 Atlas is a RISC-V assembly simulator for learning programming and
 microarchitecture. You write RV64 assembly (I, M, F and D extensions), and run
 it on a single-cycle processor or on one of four five-stage pipelines. Then you

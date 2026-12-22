@@ -1,0 +1,82 @@
+# .github/workflows/ci.yml
+#
+# Builds Atlas and runs the whole test suite on every push and pull request
+# to main. It configures with the linux-test preset, as scripts/test.sh does,
+# on the lowest Qt the root CMakeLists.txt accepts. The packages are built by
+# release.yml, not here.
+
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The lowest Qt the root CMakeLists.txt accepts (find_package(Qt6 6.9.2 ...)).
+  QT_VERSION: '6.9.2'
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 500M
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0 # the version string carries the commit hash
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache libgl1-mesa-dev libegl1 \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            libfontconfig1 libdbus-1-3 fonts-dejavu-core
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          cache: true
+
+      - name: Restore the compiler cache
+        uses: actions/cache@v6.1.0
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-qt${{ env.QT_VERSION }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-qt${{ env.QT_VERSION }}-
+
+      - name: Configure
+        run: >
+          cmake --preset linux-test
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build
+        run: |
+          cmake --build --preset linux-test -j "$(nproc)"
+          ccache --show-stats
+
+      - name: Test
+        # Each test process has its own vm_state/ and temporary directory
+        # (known_issues 150), so the suite runs in parallel. The timeout stops
+        # a hung test (known_issues 173) from holding the job for an hour.
+        run: ctest --preset linux-test -j "$(nproc)" --timeout 300 --output-on-failure
