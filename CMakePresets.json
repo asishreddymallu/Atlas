@@ -2,8 +2,14 @@
     "version": 6,
     "configurePresets": [
         {
-            "name": "base",
+            "name": "windows-base",
             "hidden": true,
+            "description": "Windows: Ninja and Qt 6.9.2 with MinGW 13.1 under D:/Qt. Not tested.",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            },
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/build/${presetName}",
             "environment": {
@@ -16,27 +22,27 @@
             }
         },
         {
-            "name": "debug",
-            "displayName": "Debug",
-            "inherits": "base",
+            "name": "windows-debug",
+            "displayName": "Windows Debug",
+            "inherits": "windows-base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug",
                 "ENABLE_TESTS": "OFF"
             }
         },
         {
-            "name": "release",
-            "displayName": "Release",
-            "inherits": "base",
+            "name": "windows-release",
+            "displayName": "Windows Release",
+            "inherits": "windows-base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
                 "ENABLE_TESTS": "OFF"
             }
         },
         {
-            "name": "test",
-            "displayName": "Test",
-            "inherits": "base",
+            "name": "windows-test",
+            "displayName": "Windows Test",
+            "inherits": "windows-base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug",
                 "ENABLE_TESTS": "ON",
@@ -46,17 +52,17 @@
             }
         },
         {
-            "name": "coverage",
-            "displayName": "Test Coverage",
-            "inherits": "test",
+            "name": "windows-coverage",
+            "displayName": "Windows Test Coverage",
+            "inherits": "windows-test",
             "cacheVariables": {
                 "ENABLE_COVERAGE": "ON"
             }
         },
         {
-            "name": "cli",
-            "displayName": "CLI",
-            "inherits": "base",
+            "name": "windows-cli",
+            "displayName": "Windows CLI",
+            "inherits": "windows-base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug",
                 "ENABLE_TESTS": "OFF",
@@ -68,7 +74,7 @@
         {
             "name": "linux-base",
             "hidden": true,
-            "description": "Linux: Ninja and the system's Qt 6 (found by CMake; no hard-coded path). Tested on Fedora 44.",
+            "description": "Linux: Ninja and the system's Qt 6 (found by CMake; no hard-coded path). Tested on Ubuntu 26.04.",
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/build-linux/${presetName}",
             "condition": {
@@ -109,34 +115,64 @@
 
     "buildPresets": [
         {
-            "name": "debug",
-            "configurePreset": "debug"
+            "name": "windows-debug",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            },
+            "configurePreset": "windows-debug"
         },
         {
-            "name": "release",
-            "configurePreset": "release"
+            "name": "windows-release",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            },
+            "configurePreset": "windows-release"
         },
         {
-            "name": "cli",
-            "displayName": "Build CLI",
-            "configurePreset": "cli",
+            "name": "windows-cli",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            },
+            "displayName": "Windows: build the CLI",
+            "configurePreset": "windows-cli",
             "targets": ["atlas_cli"]
         },
         {
-            "name": "test",
-            "configurePreset": "test",
+            "name": "windows-test",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            },
+            "configurePreset": "windows-test",
             "targets": ["atlas_test"]
         },
          {
-            "name": "test-only",
-            "displayName": "Build tests (no coverage)",
-            "configurePreset": "test",
+            "name": "windows-test-only",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            },
+            "displayName": "Windows: build tests (no coverage)",
+            "configurePreset": "windows-test",
             "targets": ["atlas_test"]
         },
         {
-            "name": "test-coverage",
-            "displayName": "Build tests (with coverage)",
-            "configurePreset": "coverage",
+            "name": "windows-test-coverage",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            },
+            "displayName": "Windows: build tests (with coverage)",
+            "configurePreset": "windows-coverage",
             "environment": {
                 "PATH": "D:/Qt/Tools/mingw1310_64/bin;D:/Qt/6.9.2/mingw_64/bin;$penv{PATH}"
             },
@@ -161,8 +197,13 @@
 
     "testPresets": [
         {
-            "name": "test",
-            "configurePreset": "test",
+            "name": "windows-test",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            },
+            "configurePreset": "windows-test",
             "output": {
                 "outputOnFailure": true
             },
@@ -176,9 +217,14 @@
             }
         },
         {
-            "name": "test-only",
-            "displayName": "Run tests (no coverage)",
-            "configurePreset": "test",
+            "name": "windows-test-only",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            },
+            "displayName": "Windows: run tests (no coverage)",
+            "configurePreset": "windows-test",
             "output": {
                 "outputOnFailure": true
             },
@@ -192,9 +238,14 @@
             }
         },
         {
-            "name": "test-coverage",
-            "displayName": "Run tests (with coverage)",
-            "configurePreset": "coverage",
+            "name": "windows-test-coverage",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            },
+            "displayName": "Windows: run tests (with coverage)",
+            "configurePreset": "windows-coverage",
             "output": {
                 "outputOnFailure": true
             },

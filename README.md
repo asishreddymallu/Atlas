@@ -71,7 +71,7 @@ To build the packages yourself: `scripts/package_linux.sh` (Linux) or `scripts/p
 - for the tests: network access on the first configure, which fetches GoogleTest 1.14.0;
 - for the verification sweeps: Python 3.
 
-**Tested on:** Fedora 44 (x86_64) with GCC 16.2.1, Qt 6.11.2, CMake 4.3.0 and Ninja 1.13.2. No other platform was tested for this release. `CMakePresets.json` also carries Windows presets from the upstream project; they were not tested.
+**Tested on:** Fedora 44 (x86_64) with GCC 16.2.1, Qt 6.11.2, CMake 4.3.0 and Ninja 1.13.2. No other platform was tested for this release. The `windows-*` presets in `CMakePresets.json` come from Kites, hard-code `D:/Qt` paths and are offered only on Windows; they were not tested.
 
 ## Build
 
