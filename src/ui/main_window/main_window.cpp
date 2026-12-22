@@ -968,7 +968,7 @@ void MainWindow::setUpMenubar()
                     exportTrace(path);
             });
     fileMenu->addAction(exportTraceAction);
-    // The reordering scheduler (by Nandan Nihal, CS25BTECH11014) behind its
+    // The reordering scheduler (by Nandan Nihal) behind its
     // measured safety gate. Also on the Editor page's Schedule group.
     m_suggestReorderAction = new QAction("Suggest reordering", this);
     m_suggestReorderAction->setObjectName("suggestReorderAction");
@@ -1213,7 +1213,8 @@ bool MainWindow::tryParseAndLoadProgram()
         editor->updateDisassemblyView(buffer.str());
         profilerTab->setSourceText(QString::fromStdString(rawText));
         
-        m_processorManager->loadProgram(assembledProgram);
+        // The manager reports the lines the user wrote (known_issues 171).
+        m_processorManager->loadProgram(assembledProgram, expandedToOriginalLine);
         // The VM's breakpoint lines are the assembler's, expanded lines:
         // each breakpoint goes to the first line its source line became,
         // where the Expanded pane puts its dot (known_issues 170).

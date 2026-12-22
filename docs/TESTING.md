@@ -13,23 +13,40 @@ Both targets are produced from a single configure step; you choose which one to 
 - Ninja
 - A GCC- or Clang-style compiler (coverage instrumentation requires this — see [Notes](#notes))
 - [`gcovr`](https://gcovr.com/) on your `PATH` (only required if configuring with `ENABLE_COVERAGE=ON`)
+- Noto Sans as the default sans-serif font (`fc-match sans-serif`; the `fonts-noto-core` package on Ubuntu). It is the default on Ubuntu 26.04 and Fedora. A few layout tests pin sizes measured with it: with DejaVu Sans, `ProfilerLayout.TheWindowsMinimumSizeIsNoLargerThanBefore` sees an 826-pixel-wide window instead of 762. CI checks the font before it builds.
 
-## Configure
+## Configure, build and run (Linux)
 
+The quickest way, which builds `build-tests/` and prints total / passed / failed:
+
+```sh
+./scripts/test.sh
+```
+
+Or with the Linux presets, which use the system Qt and no hard-coded paths:
+
+```sh
+cmake --preset linux-test
+cmake --build --preset linux-test
+ctest --preset linux-test
+```
+
+This builds the application, the CLI and `atlas_test` in `build-linux/linux-test/`, and
+runs the suite 8 tests at a time.
+
+## Windows presets
+
+The `windows-*` presets come from Kites and hard-code Qt 6.9.2 and MinGW 13.1 under
+`D:/Qt`. They are only offered on Windows, and they were not tested for Atlas.
 Both test targets live under the same configure preset:
 
 ```sh
-cmake --preset test
+cmake --preset windows-test
+cmake --build --preset windows-test-only
+ctest --preset windows-test-only
 ```
 
-## Running tests (no coverage)
-
-```sh
-cmake --build --preset test-only
-ctest --preset test-only
-```
-
-This builds and runs `atlas_test` only — the fast path for everyday local test runs.
+This builds and runs `atlas_test` only.
 
 ## Run ctest in parallel
 
@@ -47,9 +64,11 @@ per-process directories.
 
 ## Running tests (with coverage)
 
+With the Windows presets:
+
 ```sh
-cmake --build --preset test-coverage
-ctest --preset test-coverage
+cmake --build --preset windows-test-coverage
+ctest --preset windows-test-coverage
 ```
 
 This builds and runs `atlas_test_cov`, whose CTest test names are prefixed with `cov_` so they don't collide with the plain suite's test names.
@@ -59,10 +78,10 @@ This builds and runs `atlas_test_cov`, whose CTest test names are prefixed with 
 The `coverage` target runs the instrumented test suite via CTest and then invokes `gcovr` to produce an HTML report:
 
 ```sh
-cmake --build build/coverage --target coverage
+cmake --build build/windows-coverage --target coverage
 ```
 
-The report is written to `build/coverage/coverage/index.html`.
+The report is written to `build/windows-coverage/coverage/index.html`.
 
 ## Build options
 

@@ -28,10 +28,12 @@
  * Stop. That case checks the wait and the stop, not the read.
  */
 #include "common/globals.h"
+#include "processor/circuit_stage.h"
 #include "processor/processor_types.h"
 #include "ui/editor_tab/main_editor.h"
 #include "ui/editor_tab/editor_tab.h"
 #include "ui/main_window/main_window.h"
+#include "ui/processor_tab/circuit_scene.h"
 #include "ui/register_table/register_model.h"
 
 #include <gtest/gtest.h>
@@ -41,6 +43,7 @@
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QGraphicsView>
 #include <QLabel>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -49,6 +52,8 @@
 #include <QPlainTextEdit>
 #include <QSpinBox>
 #include <QTemporaryDir>
+#include <QTextBlock>
+#include <QTextCursor>
 
 #include <cstdint>
 #include <filesystem>
@@ -752,6 +757,119 @@ TEST_P(GuiRunSmoke, ABreakpointAfterAMultiLinePseudoInstructionPausesOnItsOwnLin
     EXPECT_EQ(w.gpr(t3r), 2u);
     EXPECT_EQ(w.gpr(t1r), 5u);
     EXPECT_EQ(w.gpr(t2r), 6u);
+    EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
+}
+
+// known_issues 171: the window assembles the expanded text, so the lines the
+// VM reports - a pause, each stage's line, a run error - are expanded lines.
+// The Input pane, the status bar and the editor cursor's stage selection must
+// use the lines the user wrote; only the Expanded pane keeps expanded lines.
+namespace
+{
+/// The line `label` marks in `pane`, or 0.
+int markedLine(const Editor *pane, const std::string &label)
+{
+    int found = 0;
+    for (const auto &[line, mark] : pane->linesToHighlight())
+        if (mark == label)
+            found = line;
+    return found;
+}
+
+const char *kEbreakAfterAPseudoProgram = ".text\n"
+                                         "    two t0, t3\n"     // line 2: expanded lines 2 and 3
+                                         "    ebreak\n"         // line 3: expanded line 4
+                                         "    addi t1, x0, 5\n"; // line 4: expanded line 5
+} // namespace
+
+TEST_P(GuiRunSmoke, APauseAfterAMultiLinePseudoInstructionMarksTheLineYouWrote)
+{
+    const CustomPseudoFile pseudo(kTwoLinePseudo);
+    ASSERT_TRUE(pseudo.written);
+    const bool rvss = typeNamed(GetParam()) == ProcessorType::RVSS;
+    Window w;
+    ASSERT_TRUE(w.ready());
+    ASSERT_NE(w.pause, nullptr) << "no Pause action";
+    auto *expanded =
+        static_cast<Editor *>(w.window.findChild<QPlainTextEdit *>("expandedTextEdit"));
+    ASSERT_NE(expanded, nullptr);
+    w.use(typeNamed(GetParam()));
+    w.editor->setPlainText(QString::fromUtf8(kAfterAPseudoProgram));
+    w.editor->setBreakpoints({3});
+    QApplication::processEvents();
+    w.run->trigger();
+    ASSERT_TRUE(waitUntil([&] { return w.pause->text() == "Resume"; }))
+        << "the run never paused on line 3";
+    spin(50);
+
+    const std::string next = rvss ? "." : "IF";
+    EXPECT_EQ(markedLine(w.editor, next), 3) << "the Input pane marks an expanded line";
+    EXPECT_EQ(markedLine(expanded, next), 4) << "the Expanded pane keeps expanded lines";
+
+    w.pause->trigger(); // Resume
+    ASSERT_TRUE(waitUntil([&] { return w.debug->isEnabled() && w.run->text() == "Run"; }));
+    EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
+}
+
+TEST_P(GuiRunSmoke, AnEbreakAfterAMultiLinePseudoInstructionNamesTheLineYouWrote)
+{
+    const CustomPseudoFile pseudo(kTwoLinePseudo);
+    ASSERT_TRUE(pseudo.written);
+    Window w;
+    ASSERT_TRUE(w.ready());
+    ASSERT_NE(w.pause, nullptr) << "no Pause action";
+    w.use(typeNamed(GetParam()));
+    w.editor->setPlainText(QString::fromUtf8(kEbreakAfterAPseudoProgram));
+    QApplication::processEvents();
+    w.run->trigger();
+    ASSERT_TRUE(waitUntil([&] { return w.pause->text() == "Resume"; }))
+        << "the run never paused on the ebreak";
+    spin(50);
+
+    QLabel *status = runStatus(w.window);
+    ASSERT_NE(status, nullptr);
+    EXPECT_EQ(status->text().toStdString(), "Paused at ebreak (line 3)");
+    EXPECT_EQ(markedLine(w.editor, "ebreak"), 3);
+
+    w.pause->trigger(); // Resume
+    ASSERT_TRUE(waitUntil([&] { return w.debug->isEnabled() && w.run->text() == "Run"; }));
+    EXPECT_EQ(w.gpr(t1r), 5u);
+    EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
+}
+
+TEST_P(GuiRunSmoke, TheCursorOnALineAfterAMultiLinePseudoInstructionSelectsItsStage)
+{
+    if (typeNamed(GetParam()) == ProcessorType::RVSS)
+        GTEST_SKIP() << "the single-cycle processor has no stages to select";
+    const CustomPseudoFile pseudo(kTwoLinePseudo);
+    ASSERT_TRUE(pseudo.written);
+    Window w;
+    ASSERT_TRUE(w.ready());
+    ASSERT_NE(w.pause, nullptr) << "no Pause action";
+    w.use(typeNamed(GetParam()));
+    w.editor->setPlainText(QString::fromUtf8(kAfterAPseudoProgram));
+    w.editor->setBreakpoints({3});
+    QApplication::processEvents();
+    w.run->trigger();
+    ASSERT_TRUE(waitUntil([&] { return w.pause->text() == "Resume"; }))
+        << "the run never paused on line 3";
+    spin(50);
+
+    // Paused with line 3's instruction in IF and the pseudo-instruction's
+    // second line (expanded line 3) in ID.
+    CircuitScene *scene = nullptr;
+    for (QGraphicsView *view : w.window.findChildren<QGraphicsView *>())
+        if (auto *candidate = dynamic_cast<CircuitScene *>(view->scene()))
+            scene = candidate;
+    ASSERT_NE(scene, nullptr) << "no circuit scene";
+    QTextCursor cursor(w.editor->document()->findBlockByNumber(2)); // line 3
+    w.editor->setTextCursor(cursor);
+    QApplication::processEvents();
+    EXPECT_EQ(int(scene->selectedStages()), int(stageBit(WireStage::IF)))
+        << "line 3 selected the stage of expanded line 3";
+
+    w.pause->trigger(); // Resume
+    ASSERT_TRUE(waitUntil([&] { return w.debug->isEnabled() && w.run->text() == "Run"; }));
     EXPECT_TRUE(w.modals.seen.isEmpty()) << w.modals.seen.join(" | ").toStdString();
 }
 

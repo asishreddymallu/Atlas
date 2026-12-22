@@ -21,6 +21,7 @@
 #include <QCoreApplication>
 #include <QMutexLocker>
 #include <algorithm>
+#include <utility>
 #include <QEvent>
 #include <QtGlobal>
 #include "common/globals.h"
@@ -141,7 +142,8 @@ void ProcessorManager::refreshSelectedStages()
                 if (pc == INVALID_PC)
                     continue;
                 const auto it = mapping.find(static_cast<unsigned int>(pc / 4));
-                if (it != mapping.end() && static_cast<int>(it->second) == m_selectedSourceLine)
+                if (it != mapping.end() &&
+                    writtenLine(static_cast<int>(it->second)) == m_selectedSourceLine)
                     stages |= stageBit(static_cast<WireStage>(i));
             }
         }
@@ -152,7 +154,14 @@ void ProcessorManager::refreshSelectedStages()
 
 void ProcessorManager::loadProgram(const AssembledProgram &program)
 {
-    m_currentProgram = program;
+    loadProgram(program, {});
+}
+
+void ProcessorManager::loadProgram(const AssembledProgram &program,
+                                   std::vector<int> expandedToWrittenLine)
+{
+    m_currentProgram        = program;
+    m_expandedToWrittenLine = std::move(expandedToWrittenLine);
     m_currentProcessor->LoadProgram(program);
     // A new program starts a new profile (known_issues 85: Reset had no
     // callers, so counts carried over from the last program).
@@ -169,6 +178,7 @@ void ProcessorManager::loadProgram(const std::string &sourceText)
     out << sourceText;
     out.close();
     m_currentProgram = assemble(globals::temporary_assembly_file_path.string());
+    m_expandedToWrittenLine.clear(); // assembled as written: lines are 1:1
     m_currentProcessor->LoadProgram(m_currentProgram);
     DumpDisasssembly(globals::disassembly_file_path, m_currentProgram);
     std::ifstream in(globals::disassembly_file_path);
@@ -346,16 +356,7 @@ void ProcessorManager::updateEditorHighlight(const std::vector<uint64_t>& progra
 
 int ProcessorManager::resolveCurrentSourceLine() const
 {
-    try
-    {
-        const uint64_t programCounter = m_currentProcessor->program_counter_;
-        return static_cast<int>(
-            m_currentProgram.instruction_number_line_number_mapping.at(programCounter / 4));
-    }
-    catch (const std::out_of_range &)
-    {
-        return -1;
-    }
+    return lineOfPc(m_currentProcessor->program_counter_).value_or(-1);
 }
 
 void ProcessorManager::run()
@@ -439,7 +440,17 @@ std::optional<int> ProcessorManager::lineOfPc(uint64_t pc) const
     const auto  it      = mapping.find(static_cast<unsigned int>(pc / 4));
     if (it == mapping.end())
         return std::nullopt;
-    return static_cast<int>(it->second);
+    return writtenLine(static_cast<int>(it->second));
+}
+
+int ProcessorManager::writtenLine(int expandedLine) const
+{
+    if (expandedLine <= 0)
+        return expandedLine;
+    const auto index = static_cast<size_t>(expandedLine) - 1;
+    if (index >= m_expandedToWrittenLine.size() || m_expandedToWrittenLine[index] <= 0)
+        return expandedLine;
+    return m_expandedToWrittenLine[index];
 }
 
 QString ProcessorManager::breakpointPauseStatus() const

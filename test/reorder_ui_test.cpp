@@ -3,7 +3,7 @@
  * @brief The "Suggest reordering" UI and the About dialog: what the dialog
  *        shows, that Apply is one undo step, and where the action lives.
  *
- * The reordering scheduler is by Nandan Nihal (CS25BTECH11014).
+ * The reordering scheduler is by Nandan Nihal.
  */
 #include "scheduler_test_support.h"
 
@@ -45,7 +45,7 @@ TEST(ReorderUi, TheDialogShowsTheMeasuredCyclesAndTheCredit)
     EXPECT_TRUE(dialog.summaryText().contains(QStringLiteral("10 cycles instead of 11 cycles")));
     EXPECT_TRUE(dialog.summaryText().contains(QStringLiteral("1 cycle fewer")));
     EXPECT_EQ(dialog.footerText(),
-              QStringLiteral("Reordering scheduler by Nandan Nihal (CS25BTECH11014)"));
+              QStringLiteral("Reordering scheduler by Nandan Nihal"));
     EXPECT_EQ(dialog.suggestedSource(), QString::fromStdString(s.suggestedSource));
     EXPECT_TRUE(dialog.applyButton()->isEnabled());
     EXPECT_EQ(dialog.windowTitle(), QStringLiteral("Suggest reordering"));
@@ -89,7 +89,7 @@ TEST(ReorderUi, TheAboutDialogNamesTheCreditAndTheLicenceFiles)
     EXPECT_EQ(AboutDialog::lines(),
               (QStringList{QStringLiteral("Atlas: a RISC-V assembly simulator"),
                            QStringLiteral("Version ") + QString::fromStdString(atlasVersion()),
-                           QStringLiteral("Reordering scheduler by Nandan Nihal (CS25BTECH11014)"),
+                           QStringLiteral("Reordering scheduler by Nandan Nihal"),
                            QStringLiteral("Licence and origin: see NOTICE.md and LICENSE.md")}));
     AboutDialog dialog;
     EXPECT_EQ(dialog.windowTitle(), QStringLiteral("About Atlas"));

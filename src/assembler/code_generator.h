@@ -52,61 +52,12 @@ struct ICUnit
         imm.fill('\0');
     }
 
-    friend std::ostream &operator<<(std::ostream &os, const ICUnit &unit)
-    {
-        auto emit_if_filled = [&os](const std::array<char, 6> &field, bool &first_operand)
-        {
-            if (field[0] != '\0')
-            {
-                os << (first_operand ? " " : ", ") << field.data();
-                first_operand = false;
-            }
-        };
-
-        // 1. line number + opcode
-        os
-            // << std::hex
-            //    << unit.instruction_index * 4
-            //    << std::setw(0) << std::dec
-            //    << ": "
-            << unit.opcode.data();
-
-        // 2. operands
-        bool first = true;
-        emit_if_filled(unit.rd, first);
-        emit_if_filled(unit.rs1, first);
-        emit_if_filled(unit.rs2, first);
-        emit_if_filled(unit.rs3, first);
-
-        // 3. immediates (33‑byte array so treat separately)
-        if (unit.imm[0] != '\0')
-        {
-            os << (first ? " " : ", ") << unit.imm.data();
-            first = false;
-        }
-
-        // 4. CSR (print only if non‑zero)
-        if (unit.csr != 0)
-        {
-            std::ios_base::fmtflags f(os.flags());   // save stream flags
-            os << " csr=0x" << std::hex << unit.csr; // hex looks nicer
-            os.flags(f);                             // restore flags
-        }
-
-        // 5. rounding mode (print only if non‑zero)
-        if (unit.rm != 0)
-        {
-            os << " rm=" << static_cast<int>(unit.rm);
-        }
-
-        // 6. label (if any) — put at the end in angle brackets
-        if (!unit.label.empty())
-        {
-            os << " <" << unit.label << '>';
-        }
-
-        return os;
-    }
+    /**
+     * @brief Prints the unit as the timing grid, the trace JSON and the
+     *        Disassembly view show it: `add x6, x3, x1`, and a load, store
+     *        or jalr as written, `lw x3, 0(x1)`, `sw x2, 0(x1)`.
+     */
+    friend std::ostream &operator<<(std::ostream &os, const ICUnit &unit);
 
     void setLineNumber(unsigned int value)
     {

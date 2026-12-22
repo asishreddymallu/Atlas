@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <vector>
 #include <stdexcept>
 
 namespace Atlas
@@ -67,6 +68,18 @@ public:
      */
     [[nodiscard]] bool reset();
     void loadProgram(const AssembledProgram &program);
+    /**
+     * @brief Loads a program assembled from expanded text.
+     *
+     * The window assembles its text after expanding custom
+     * pseudo-instructions, so the program's lines are expanded lines.
+     * `expandedToWrittenLine[i]` is the line the user wrote that expanded
+     * line i + 1 came from (customPseudoManager::expandPseudoInstruction).
+     * Every source line this manager reports or takes - lineOfPc, the pause
+     * and ebreak status, a run error's line, the cursor line's stages - is
+     * then a written line (known_issues 171). Empty: the lines are 1:1.
+     */
+    void loadProgram(const AssembledProgram &program, std::vector<int> expandedToWrittenLine);
     void loadProgram(const std::string &sourceText);
     void run();
     /**@brief One manual step. Refused (false, nothing done) while a run is
@@ -86,7 +99,8 @@ public:
     std::optional<int> ebreakLine() const;
     /// The PC of that ebreak (ProcessorBase::EbreakRetiredPc()).
     std::optional<uint64_t> ebreakPc() const;
-    /// The source line of the instruction at a PC, if known.
+    /// The source line of the instruction at a PC, if known: the line the
+    /// user wrote (see loadProgram).
     std::optional<int> lineOfPc(uint64_t pc) const;
     /// While a run is paused on a breakpoint whose instruction an older
     /// branch or jump may flush, as a pipeline fetches it before it can know
@@ -176,8 +190,12 @@ private:
     // Maps the current program counter back to a 1-based editor source line,
     // or -1 if it isn't in the current program's mapping.
     int resolveCurrentSourceLine() const;
+    /// The written line an expanded line came from (loadProgram).
+    int writtenLine(int expandedLine) const;
 
     AssembledProgram m_currentProgram{};
+    // Written with m_currentProgram, on the UI thread, by loadProgram.
+    std::vector<int> m_expandedToWrittenLine{};
     bool             m_runReturnsOnPause{false}; // applied on every run()
     std::unique_ptr<ProcessorBase> m_currentProcessor{};
     ProcessorType m_currentProcessorType;

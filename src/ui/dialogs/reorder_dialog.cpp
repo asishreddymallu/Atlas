@@ -40,7 +40,7 @@ QPlainTextEdit *codeView(const QString &text, QWidget *parent)
 
 QString reorderSchedulerCredit()
 {
-    return QStringLiteral("Reordering scheduler by Nandan Nihal (CS25BTECH11014)");
+    return QStringLiteral("Reordering scheduler by Nandan Nihal");
 }
 
 void replaceDocumentAsOneEdit(QPlainTextEdit &editor, const QString &text)

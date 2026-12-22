@@ -1,9 +1,9 @@
 # Atlas Agent Context & Guidelines
 
 ## Project Overview
-- **Project**: Atlas — RISC-V computer architecture teaching platform forked from an upstream simulator at v1.1.8 (commit `7ddb6f3`); see `NOTICE.md`.
-- **Tech Stack**: C++20, Qt6 (Qt 6.11), CMake, Ninja.
-- **Platform**: Fedora Linux (Workstation Edition).
+- **Project**: Atlas — RISC-V computer architecture teaching platform forked from Kites v1.1.8 (commit `7ddb6f3`, MIT); see `NOTICE.md` and `docs/CHANGES_FROM_KITES.md`.
+- **Tech Stack**: C++20, Qt6 (6.9.2 or newer), CMake, Ninja.
+- **Platform**: Ubuntu 26.04 (GCC 15, Qt 6.10). CI builds and tests on ubuntu-24.04 with Qt 6.9.2 (`.github/workflows/ci.yml`).
 
 ## Standard Build Commands
 - **Application Build**:
@@ -29,17 +29,16 @@
 3. **Continuous verification**: Build and run tests via `ctest --test-dir build-tests` after every change.
 4. **Core logic isolation**: Do NOT modify simulator core logic (RVSS/RV5S models, cache hierarchy, assembler semantics) during UI tasks unless explicitly requested.
 5. **Clean compiler output**: New code must be warning-free under `-Wall -Wextra`.
-6. **Naming**: The project was renamed to Atlas in the `final/atlas` rebrand. Use `Atlas` for namespaces, identifiers, targets and user-facing text; the upstream name may appear only in `LICENSE.md`, `NOTICE.md`, the changes document that `NOTICE.md` links to, and `docs/audit/**`. The changes document's filename (as a filename only, never as a name in prose) may also appear in `scripts/make_submission.sh`, `scripts/verify_submission.sh`, the `README_SUBMISSION.md` they generate, and `docs/README.md`.
+6. **Naming**: The project was renamed to Atlas in the `final/atlas` rebrand. Use `Atlas` for namespaces, identifiers, targets and user-facing text. Kites is named where Atlas credits it (MIT): `LICENSE.md`, `NOTICE.md`, `README.md`, `CHANGELOG.md`, `docs/CHANGES_FROM_KITES.md`, `docs/TESTING.md` (the `windows-*` presets come from Kites) and `docs/audit/**`. The changes document's filename may also appear in `scripts/make_submission.sh`, `scripts/verify_submission.sh`, the `README_SUBMISSION.md` they generate, and `docs/README.md`.
 7. **Dependency discipline**: Always ask the user before introducing any new external dependencies or libraries.
 8. **Safety & Non-destructive operations**: Never execute destructive git commands (`git push`, `git reset --hard`, `git clean`) or delete files outside build directories without explicit user confirmation.
 
 ## Known Baseline Issues & Verified Facts
 1. **Test Suite Status & Harness Resolution**:
-   - Total registered tests: **4,756** (Phase 1c, fix/tests; 4,639 after Phase 1b, 4,438 after Phase 1a, 158 at the original audit).
-   - Test execution result: **4,756/4,756 pass** under `ctest --test-dir build-tests`, serially or with `-j 8`. Since Phase 1c each test process has its own `vm_state/` and temporary directory, so parallel runs are safe (known_issues 150, `docs/TESTING.md`).
+   - Test count: run `./scripts/test.sh`, which prints total / passed / failed (`ctest --test-dir build-tests -N` lists them). The README's "Test" section has the count at the last release. Every test must pass, and none is disabled.
+   - Each test process has its own `vm_state/` and temporary directory, so `ctest -j` is safe (known_issues 150, `docs/TESTING.md`).
    - *Harness Root Cause 1*: `test/test_main.cpp` originally lacked a `QApplication`. Constructing any RVSS/RV5S processor builds a `QGraphicsScene`, which crashed with `SIGSEGV` when uninitialized in headless environments. Fixed with an offscreen headless `QApplication` in `test_main.cpp`.
    - *Harness Root Cause 2*: Tests open `"../examples/..."` (~100 occurrences), requiring execution with working directory set to `test/`. CTest sets this automatically via `gtest_discover_tests` `WORKING_DIRECTORY`.
-   - Earlier "43 pass / 115 fail" figures were due to running without QApplication / wrong working directory, not simulator logic bugs.
 2. **Windows Header Portability**: `test/test_main.cpp` originally included `<windows.h>` unconditionally. Guarded with `#ifdef _WIN32 ... #endif` on Linux.
 3. **`getDiagnostics` removed (E8)**: its body was commented out, with no return statement (`-Wreturn-type` plus two `-Wunused-parameter`), and it had zero callers. It was deleted; the assembler corpus is byte-identical.
 4. **Build Warnings**: 23 compiler and linker warning lines under GCC 16 on Fedora 44 (detailed in `docs/audit/baseline_warnings.txt`).

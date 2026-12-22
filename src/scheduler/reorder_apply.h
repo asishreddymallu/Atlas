@@ -3,8 +3,8 @@
  * @brief Turns a SchedulingResult into reordered SOURCE TEXT, moving whole
  *        source lines. Qt-free, part of atlas_scheduler.
  *
- * The scheduler (basic_block_scheduler.h, original author: Nandan Nihal,
- * CS25BTECH11014) reorders assembled instructions. A suggestion has to be
+ * The scheduler (basic_block_scheduler.h, original author: Nandan Nihal)
+ * reorders assembled instructions. A suggestion has to be
  * source the user can read and keep, so this layer maps instructions back
  * to the lines they came from (ICUnit::line_number) and moves lines:
  *

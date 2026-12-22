@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.19)
-project(Atlas VERSION 1.0.0 LANGUAGES CXX C)
+project(Atlas VERSION 1.1.0 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
@@ -131,8 +131,8 @@ if(WIN32)
     set(APP_RESOURCES ${APP_RESOURCES} resources/icons/app_icon.rc)
 endif()
 
-# The code-reordering scheduler (original author: Nandan Nihal,
-# CS25BTECH11014). Qt-free on purpose: it links no Qt and gets no Qt include
+# The code-reordering scheduler (original author: Nandan Nihal).
+# Qt-free on purpose: it links no Qt and gets no Qt include
 # paths, so a Qt include in it fails to compile. It reads the assembler's
 # Qt-free headers and calls instruction_set::isValid*() from atlas_core's
 # common/instructions.cpp, which every consumer of this library also links.
@@ -225,6 +225,12 @@ if(ATLAS_BUILD_VERIFICATION)
     include(verification/probes/probes.cmake)
 endif()
 
+# The README's demo GIF (scripts/make_demo_gif.sh). Off by default.
+option(ATLAS_DEMO_CAPTURE "Build atlas_demo_capture, which captures the README's demo frames" OFF)
+if(ATLAS_DEMO_CAPTURE)
+    include(tools/demo_capture/demo_capture.cmake)
+endif()
+
 
 if(ENABLE_TESTS)
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
@@ -232,6 +238,7 @@ if(ENABLE_TESTS)
     FetchContent_Declare(
     googletest
     URL https://github.com/google/googletest/archive/refs/tags/v1.14.0.zip
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     FetchContent_MakeAvailable(googletest)
 

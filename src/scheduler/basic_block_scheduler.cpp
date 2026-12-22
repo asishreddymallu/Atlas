@@ -2,7 +2,7 @@
  * @file basic_block_scheduler.cpp
  * @brief Basic-block splitting, dependency graphs and list scheduling.
  *
- * Original author: Nandan Nihal (CS25BTECH11014)
+ * Original author: Nandan Nihal
  */
 #include "scheduler/basic_block_scheduler.h"
 

@@ -10,9 +10,33 @@
 #include "utils/utils.h"
 #include "processor/registers.h"
 
+#include <optional>
+#include <stdexcept>
 #include <string>
 namespace Atlas
 {
+namespace
+{
+/// li's immediate: -2^63 to 2^64 - 1, the values a 64-bit register holds read
+/// as signed or as unsigned. A negative literal is read as signed, any other as
+/// unsigned, in the bases std::stoll and std::stoull accept (base 0). Out of
+/// range gives nullopt (known_issues 2): std::stoull alone escaped as a bare
+/// std::out_of_range past 2^64 - 1, and wrapped a value below -2^63.
+std::optional<uint64_t> parseLiImmediate(const std::string &text)
+{
+    try
+    {
+        if (!text.empty() && text.front() == '-')
+            return static_cast<uint64_t>(std::stoll(text, nullptr, 0));
+        return std::stoull(text, nullptr, 0);
+    }
+    catch (const std::out_of_range &)
+    {
+        return std::nullopt;
+    }
+}
+} // namespace
+
 bool Parser::parse_pseudo()
 {
     if (currentToken().value == "la")
@@ -127,7 +151,20 @@ bool Parser::parse_pseudo()
         {
             ICUnit block;
             block.setOpcode(currentToken().value);
-            uint64_t imm = std::stoull(peekToken(3).value,nullptr,0);
+            const std::optional<uint64_t> parsed = parseLiImmediate(peekToken(3).value);
+            if (!parsed)
+            {
+                const Token &immToken = peekToken(3);
+                recordError(ParseError(immToken.line_number, immToken.column_number, immToken.end_column,
+                                       "Immediate value out of range", DiagnosticSeverity::Error,
+                                       DiagnosticCategory::Assembler));
+                errors_.all_errors.emplace_back(errors::ImmediateOutOfRangeError(
+                    "Immediate value out of range", "Expected: -2^63 <= imm <= 2^64 - 1", filename_,
+                    immToken.line_number, immToken.column_number, sourceLine(immToken.line_number)));
+                skipCurrentLine();
+                return true;
+            }
+            const uint64_t imm = *parsed;
             std::string reg = reg_alias_to_name.at(peekToken(1).value);
 
             auto emitAddi = [&](const std::string &rd, int64_t imm)
@@ -233,47 +270,34 @@ bool Parser::parse_pseudo()
                 return signedValue == static_cast<int64_t>(static_cast<int32_t>(signedValue));
             };
 
-            // Logic issue: imm is uint64_t so '0 <= imm' was tautological and caused -Wtype-limits.
-            // The else block is unreachable because std::stoull throws on out-of-range before reaching here.
-            if (imm <= UINT64_MAX)
+            // RV64: repeatedly peel off a 12-bit signed chunk until the
+            // remaining "upper" value fits lui's 20-bit field. Collect the
+            // chunks low-to-high, then emit high-to-low (lui, then
+            // slli+addi per remaining chunk).
+            std::function<void(const std::string &, uint64_t)> emitLi =
+            [&](const std::string &rd, uint64_t value)
             {
-                // RV64: repeatedly peel off a 12-bit signed chunk until the
-                // remaining "upper" value fits lui's 20-bit field. Collect the
-                // chunks low-to-high, then emit high-to-low (lui, then
-                // slli+addi per remaining chunk).
-                std::function<void(const std::string &, uint64_t)> emitLi =
-                [&](const std::string &rd, uint64_t value)
+                if (fitsIn32Bits(value))
                 {
-                    if (fitsIn32Bits(value))
-                    {
-                        emitLi32(rd, value);
-                        return;
-                    }
+                    emitLi32(rd, value);
+                    return;
+                }
 
-                    uint64_t lo12 = value & 0xFFF;
-                    if (lo12 & 0x800)
-                        lo12 -= 0x1000; // signExtend12
+                uint64_t lo12 = value & 0xFFF;
+                if (lo12 & 0x800)
+                    lo12 -= 0x1000; // signExtend12
 
-                    value -= lo12;
+                value -= lo12;
 
-                    int shift = countTrailingZeros64(static_cast<uint64_t>(value));
-                    value >>= shift;
+                int shift = countTrailingZeros64(static_cast<uint64_t>(value));
+                value >>= shift;
 
-                    emitLi(rd, value);
-                    emitSlli(rd, shift);
-                    if (lo12 != 0)
-                        emitAddi(rd, lo12);
-                };
-                emitLi(reg, imm);
-            }
-            else
-            {
-                recordError(ParseError(currentToken().line_number, currentToken().column_number, currentToken().end_column, "Immediate value out of range", DiagnosticSeverity::Error, DiagnosticCategory::Assembler));
-                errors_.all_errors.emplace_back(errors::ImmediateOutOfRangeError(
-                    "Immediate value out of range", "Expected: -2^63 <= imm <= 2^63 - 1", filename_,
-                    currentToken().line_number, currentToken().column_number,
-                    sourceLine(currentToken().line_number)));
-            }
+                emitLi(rd, value);
+                emitSlli(rd, shift);
+                if (lo12 != 0)
+                    emitAddi(rd, lo12);
+            };
+            emitLi(reg, imm);
             skipCurrentLine();
             return true;
         }

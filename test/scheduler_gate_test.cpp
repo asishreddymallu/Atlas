@@ -1,8 +1,7 @@
 /**
  * @file scheduler_gate_test.cpp
  * @brief The measured safety gate in front of "Suggest reordering"
- *        (src/scheduler_gate/), on top of the scheduler by Nandan Nihal
- *        (CS25BTECH11014).
+ *        (src/scheduler_gate/), on top of the scheduler by Nandan Nihal.
  */
 #include "scheduler_test_support.h"
 

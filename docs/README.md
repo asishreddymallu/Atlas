@@ -45,7 +45,7 @@ Every file in `docs/`, with who it is for:
 | [audit/baseline_warnings.txt](audit/baseline_warnings.txt) | auditor | The raw compiler and linker warnings that audit recorded. |
 | [audit/disabled_tests.md](audit/disabled_tests.md) | auditor | Every disabled test: why it was disabled, what was re-enabled, and what remains. |
 | [audit/path_mapping.md](audit/path_mapping.md) | auditor | Old to new paths for every file the repository reorganisation moved. |
-| `CHANGES_FROM_KITES.md` | auditor | The changes since the fork, linked from `NOTICE.md`. Written by the maintainer, not generated. |
+| [CHANGES_FROM_KITES.md](CHANGES_FROM_KITES.md) | auditor | The changes since the fork, linked from `NOTICE.md`. |
 
 Outside `docs/`:
 - the [top-level README](../README.md);

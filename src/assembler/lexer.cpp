@@ -11,6 +11,7 @@
 #include "processor/registers.h"
 
 
+#include <cctype>
 #include <fstream>
 #include <iostream>
 #include <regex>
@@ -163,6 +164,30 @@ Token Lexer::identifier()
     return {TokenType::INVALID, value, line_number_, start_column, column_number_};
 }
 
+namespace
+{
+/// `digits` (in `base`, at most 16) as a decimal string of any length.
+std::string digitsToDecimal(const std::string &digits, int base)
+{
+    std::string decimal = "0"; // most significant digit first
+    for (const char c : digits)
+    {
+        int carry = std::isdigit(static_cast<unsigned char>(c))
+                        ? c - '0'
+                        : std::tolower(static_cast<unsigned char>(c)) - 'a' + 10;
+        for (auto it = decimal.rbegin(); it != decimal.rend(); ++it)
+        {
+            const int value = (*it - '0') * base + carry;
+            *it = static_cast<char>('0' + value % 10);
+            carry = value / 10;
+        }
+        for (; carry != 0; carry /= 10)
+            decimal.insert(decimal.begin(), static_cast<char>('0' + carry % 10));
+    }
+    return decimal;
+}
+} // namespace
+
 Token Lexer::number()
 {
     unsigned int start_pos = pos_;
@@ -195,8 +220,18 @@ Token Lexer::number()
     {
         bool is_negative = value[0] == '-';
         std::string digits = value.substr(is_negative ? prefixLenght + 1 : prefixLenght);
-        uint64_t magnitude = std::stoull(digits, nullptr, base);
-        return (is_negative ? "-" : "") + std::to_string(magnitude);
+        std::string magnitude;
+        try
+        {
+            magnitude = std::to_string(std::stoull(digits, nullptr, base));
+        }
+        catch (const std::out_of_range &)
+        {
+            // Past 64 bits: keep the exact value, so the instruction that uses
+            // it reports it out of range (known_issues 2).
+            magnitude = digitsToDecimal(digits, base);
+        }
+        return (is_negative ? "-" : "") + magnitude;
     }; 
 
     if (std::regex_match(value, hex_regex))
