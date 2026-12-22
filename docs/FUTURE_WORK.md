@@ -81,7 +81,8 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 | 50 | The label index and the lexer disagree about which token is the reference on one kind of malformed line. |
 | 88 | Every theme fills a Disabled palette group that the stylesheet makes unreachable. |
 | 151 | A long timing-grid jump takes 1.7 s; the 1 s target is not met. |
-| 171 | In the window, a pause, a stage highlight and a run error name expanded lines, which differ from the Input pane's after a custom pseudo-instruction that expands to several lines. |
+| 176 | In the window, a Run clears the "Runtime Error" mark its run error left; a faulting Step keeps it. |
+| 177 | A run error names the line after the faulting instruction (single-cycle), or the fetch PC's line (pipelines). |
 | 175 | In the window, a breakpoint below the last instruction (a trailing comment or blank line) pauses at the first instruction. |
 | 10 | Ribbon buttons are not in the keyboard tab chain *(design limit)*. |
 | 11 | The window cannot be narrower than 849 px *(design limit)*. |

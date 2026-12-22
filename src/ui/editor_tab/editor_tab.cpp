@@ -205,10 +205,16 @@ void EditorTab::updateDisassemblyView(const std::string &disassembledCode)
 void EditorTab::highlightLines(const std::vector<std::pair<int,std::string>> &editorLines, 
 const std::vector<std::pair<int,std::string>> &disassemblyLines)
 {
-    m_editor->setLinesToHighlight(editorLines);
+    // The lines are the assembler's, expanded lines: the Expanded pane takes
+    // them as they are, and the Input pane the lines they came from
+    // (known_issues 171).
+    std::vector<std::pair<int, std::string>> writtenLines;
+    writtenLines.reserve(editorLines.size());
+    for (const auto &[line, label] : editorLines)
+        writtenLines.emplace_back(mappedOriginalLine(line), label);
+    m_editor->setLinesToHighlight(writtenLines);
     m_disassemblyView->setLinesToHighlight(disassemblyLines);
-    m_expandedView->setLinesToHighlight(
-        editorLines); // we want the expanded view to have the same highlights as the editor
+    m_expandedView->setLinesToHighlight(editorLines);
 }
 
 void EditorTab::setCanWrite(bool canWrite)

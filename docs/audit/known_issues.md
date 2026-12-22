@@ -7105,7 +7105,23 @@ shows for a pause are still expanded lines (**171**).
 
 ---
 
-## 171. In the window, a pause, a stage highlight and a run error name expanded lines
+## 171. FIXED: In the window, a pause, a stage highlight and a run error name expanded lines
+
+**Fixed in Phase 2 (`chore/phase2`).** `MainWindow::tryParseAndLoadProgram()` hands
+`ProcessorManager::loadProgram()` the expansion map with the program, and the manager maps
+each expanded line back through `writtenLine()`: `lineOfPc()` (behind `Paused at ebreak
+(line N)` and `Paused at line N (fetched; ...)`), `resolveCurrentSourceLine()` (a run
+error's line, now through `lineOfPc()`), and the cursor line's stage selection
+(`refreshSelectedStages()`, which compared the cursor's written line with expanded lines).
+`EditorTab::highlightLines()` puts the stage labels on the Input pane at
+`mappedOriginalLine()` and leaves the Expanded pane's as they are. `atlas-cli` does not
+expand, so its map is empty and its lines are unchanged. Tests, on all five models where
+they apply: `GuiRunSmoke.APauseAfterAMultiLinePseudoInstructionMarksTheLineYouWrote`,
+`...AnEbreakAfterAMultiLinePseudoInstructionNamesTheLineYouWrote` and
+`...TheCursorOnALineAfterAMultiLinePseudoInstructionSelectsItsStage`; each named expanded
+line 4 (or selected ID) before the fix. A run error has no test of its own: its line comes
+from `lineOfPc()`, which the ebreak test covers, and its PC is the wrong one anyway
+(**177**). The text below is the original finding.
 
 **Open, found in the PR #3 review.** The window's line numbers for a loaded program come
 from `AssembledProgram::instruction_number_line_number_mapping`, which is built from the
@@ -7202,3 +7218,33 @@ the PR #3 review with a scratch test (not committed) on `addi x5, x0, 7` / `addi
 4→2, 5→2, 6→2, with nothing for line 7. A breakpoint on line 7 paused once on all five
 models, before any instruction retired and with x5 still 0. Fix idea: leave such a line out
 of the VM's list, as `AddBreakpoint()` does, rather than give it an address.
+
+---
+
+## 176. In the window, a Run clears the mark its run error left
+
+**Open, found while fixing 171.** A run error reaches the window as `runErrorSignal`, whose
+handler calls `runFinishedSlot()` (which clears the editor's highlights) and then
+`EditorTab::showRuntimeError()`, which marks the line "Runtime Error". On a Run the error
+is thrown on the worker thread: `ProcessorManager::run()` catches it and emits
+`runErrorSignal`, then `runSlotEpoch()` emits `runFinishedSignal` (`processor_manager.cpp`,
+after `run()` returns). Both are queued to the window in that order, so the second
+`runFinishedSlot()` clears the mark the first handler made. The message box still shows the
+error; the line is not marked. A Step that faults keeps the mark: `step()` runs on the UI
+thread and emits no `runFinishedSignal`. Fix idea: do not clear highlights in the
+`runFinishedSlot()` that follows a run error, or mark the line after the run has finished.
+
+---
+
+## 177. A run error names the line after the faulting instruction
+
+**Open, found while fixing 171.** `ProcessorManager::resolveCurrentSourceLine()` names the
+line of the processor's PC when the error was thrown. On the single-cycle processor
+`RVSSProcessor::Fetch()` has already moved the PC on, so a load or store that faults names
+the next instruction's line, and none when it is the program's last instruction (the mark
+is then left out: `showRuntimeError()` ignores a line of -1). Seen with
+`li t4, -8` / `ld t1, 0(t4)` as the last two lines, stepped on rvss: the error box came up
+and no line was marked. On a
+pipeline the PC is the fetch PC, several instructions past the one in MEM. Fix idea: have
+the processor record the PC of the instruction that threw (as `NoteEbreakRetired()` does for
+an ebreak) and name its line.
