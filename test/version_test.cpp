@@ -1,6 +1,6 @@
 /**
  * @file version_test.cpp
- * @brief The version string: 1.0.0, plus the commit, and never a tag.
+ * @brief The version string: 1.1.0, plus the commit, and never a tag.
  *
  * It used to be `git describe`, which picked up the old demo-candidate tags
  * ("demo-candidate-5-22-g..."). It is now CMake's project(VERSION) plus
@@ -16,10 +16,10 @@
 
 using namespace Atlas;
 
-TEST(Version, IsOnePointZeroPointZeroWithAnOptionalCommit)
+TEST(Version, IsOnePointOnePointZeroWithAnOptionalCommit)
 {
     const std::string v = atlasVersion();
-    EXPECT_TRUE(std::regex_match(v, std::regex(R"(1\.0\.0(\+[0-9a-f]{4,40})?)"))) << v;
+    EXPECT_TRUE(std::regex_match(v, std::regex(R"(1\.1\.0(\+[0-9a-f]{4,40})?)"))) << v;
     EXPECT_EQ(v.find("demo"), std::string::npos) << v;
     EXPECT_EQ(v.find("candidate"), std::string::npos) << v;
 }

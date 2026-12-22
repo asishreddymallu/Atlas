@@ -65,6 +65,8 @@ COMMIT=$(git rev-parse HEAD)
 SHORT=$(git rev-parse --short HEAD)
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
 DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+VERSION=$(sed -n 's/^project(Atlas VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)
+[ -n "$VERSION" ] || die "CMakeLists.txt has no project(Atlas VERSION ...)"
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/atlas-submission-XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
@@ -82,7 +84,7 @@ cat > "$DEST/README_SUBMISSION.md" <<EOF
 | | |
 | --- | --- |
 | Commit | \`$COMMIT\` (branch \`$BRANCH\`) |
-| Version | Atlas 1.0.0 (a build from this folder has no git, so Help > About shows plain 1.0.0; a build from the repository at this commit shows 1.0.0+$SHORT) |
+| Version | Atlas $VERSION (a build from this folder has no git, so Help > About shows plain $VERSION; a build from the repository at this commit shows $VERSION+$SHORT) |
 | Packaged | $DATE |
 
 ## What is where

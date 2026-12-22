@@ -55,7 +55,7 @@ The release workflow (`.github/workflows/release.yml`) builds three packages, ea
 | `Atlas-<version>-linux-x86_64.tar.gz` (for machines without FUSE) | `tar xzf Atlas-*-linux-x86_64.tar.gz`, then `./Atlas-*/atlas` (the command line: `./Atlas-*/atlas-cli`) |
 | `Atlas-<version>-windows-x64.zip` | Unzip, then run `bin\Atlas.exe` |
 
-The packages appear on [the Releases page](https://github.com/asishreddymallu/Atlas/releases) for each version tag. They are also artifacts of every run of the workflow (the Actions tab).
+The packages appear on [the Releases page](https://github.com/asishreddymallu/Atlas/releases) for each version tag; [CHANGELOG.md](CHANGELOG.md) says what changed in each. They are also artifacts of every run of the workflow (the Actions tab).
 
 **What has been tested:**
 - **CI:** run 45406566957 on `final/package` (commit 92534aa) built, packaged and smoke-checked (`check_package`) the AppImage and the tar.gz on ubuntu-22.04, and the Windows zip on windows-latest.
