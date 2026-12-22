@@ -10,6 +10,8 @@
 #ifndef ATLAS_TEST_CACHE_WINDOW_HARNESS_H
 #define ATLAS_TEST_CACHE_WINDOW_HARNESS_H
 
+#include "cache_stats_test_support.h"
+#include "processor/memory_controller.h"
 #include "processor/processor_manager.h"
 #include "processor/processor_types.h"
 #include "ui/cache_tab/cache_config_widget.h"
@@ -113,8 +115,17 @@ struct CacheWindow
         QApplication::processEvents();
         run->trigger();
         const bool done = waitUntilWindow([this] { return debug->isEnabled() && run->text() == "Run"; });
-        spinWindow(50); // the queued stats update
-        return done;
+        return done && waitUntilWindow([this] { return statsShown(); }); // the queued stats update
+    }
+
+    /// True once every level's panel shows its cache's counters (see
+    /// cache_stats_test_support.h): the stats arrive as queued events.
+    bool statsShown()
+    {
+        MemoryController *memory = manager->getMemoryController();
+        return test_support::cache_stats::shown(level("L1Config"), memory->getL1Cache()) &&
+               test_support::cache_stats::shown(level("L2Config"), memory->getL2Cache()) &&
+               test_support::cache_stats::shown(level("InstructionConfig"), memory->getInstructionCache());
     }
 
     QString field(const char *levelName, const char *edit)

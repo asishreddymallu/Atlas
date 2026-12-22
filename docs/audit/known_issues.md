@@ -7295,16 +7295,46 @@ that remain there read state that is updated synchronously (`currentCycle()`, th
 Profiler's type table, the panel after `jumpFinished`, which follows a synchronous
 `refresh()`).
 
-**Still open, the same pattern elsewhere** (a fixed wait for an update another thread or a
-timer delivers):
-- `test/cache_tab_gui_test.cpp:151`, `runToEnd()`: `spin(50)` for the queued
-  `CacheTab::resyncLiveView` after a Run. The window's `runFinishedSlot` and the cache
-  tab's resync are two queued events from one emit on the worker; the test waits for the
-  first and then a fixed 50 ms for the second.
-- `test/stage_highlight_test.cpp:439`: `spin(250)` for the circuit's 100 ms wire
-  off-timer. It fails only if one `processEvents()` pass stalls through the 150 ms margin.
-Checked and safe: the `spin()` calls in `gui_run_smoke_test.cpp` (after "Resume" the
-worker has emitted nothing since the pause signal; Step, Undo and Redo update registers and
-status synchronously), `reset_race_test.cpp` (the spins provoke the race; the assertions
-hold however far the worker got), `state_race_test.cpp` (a 100 s step delay; a step that is
-allowed either side of the pause), and the counted `settle()` loops.
+**The same pattern elsewhere.**
+- `cache_tab_gui_test.cpp` and the shared `cache_window_harness.h` (used by
+  `cache_lab_expected_test.cpp`, `cache_lab_record_test.cpp` and
+  `cache_miss_causes_test.cpp`) ended `runSource()` with a fixed `spin(50)`,
+  "the queued stats update". Fixed: `runSource()` now waits until every
+  level's panel shows its cache's hit, miss, eviction and write-back counts
+  (`test/cache_stats_test_support.h`), and `CacheTabStatsWait` checks that the
+  condition turns false for a panel that lags. A first reading of this wait
+  blamed the cache tab's queued `resyncLiveView`; that was wrong for these
+  tests, which read the stats fields and the observer's `state().causes`
+  (updated on every access), never the resynced live view. The race could not be
+  reproduced: with the wait removed altogether, 150 runs of the 8 `CacheTabHitRate`
+  and `CacheTabEvictions` tests under `ctest -j 16` load (1,200 executions) all
+  passed, so the stats events are normally in before the run looks finished. The
+  wait is still a fixed time standing in for a condition, so it is gone.
+- **Still open:** `test/stage_highlight_test.cpp:439`, `spin(250)` for the
+  circuit's 100 ms wire off-timer. It fails only if one `processEvents()` pass
+  stalls through the 150 ms margin.
+
+Checked and safe: the `spin()` calls in `gui_run_smoke_test.cpp` (after
+"Resume" the worker has emitted nothing since the pause signal; Step, Undo and
+Redo update registers and status synchronously), `reset_race_test.cpp` (the
+spins provoke the race; the assertions hold however far the worker got),
+`state_race_test.cpp` (a 100 s step delay; a step that is allowed either side of
+the pause), `cache_lab_record_test.cpp`'s `spinWindow(100)` (lets a deliberately
+slow run get going before Stop; a slower machine makes the run less complete,
+which is what the test asserts), and the counted `settle()` loops.
+
+---
+
+## 180. FIXED (fix/flaky-timing-grid): Two cache-miss tests ran dozens of simulations in one process
+
+**Fixed on `fix/flaky-timing-grid`.** On both attempts of CI on PR #5,
+`CacheMissCauses.TheSplitMatchesThePythonModel` (63 simulations) and
+`OnEveryPinnedLabRowTheCausesAddUpToTheMisses` (28 windows) hit the 300 s
+per-test limit. They did not hang: each did all its work in one process, 11 s and
+37 s here, 58 s and 112 s on PR #4's CI run, 165 s and 177 s on main's, and over
+300 s on PR #5's, where tests 50 to 149 ran about 2.2 times slower than on main's
+run for a reason I could not pin down. Each is now a parameterized test, one test
+per case (`Python3C/CacheMissCausesPythonModel.*` and
+`PinnedLab/CacheMissCausesPinnedRow.*`, 91 tests), named in ctest like the
+lab-expected test names the same rows. The cases and checks are unchanged; the
+300 s limit is unchanged.

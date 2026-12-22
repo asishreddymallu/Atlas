@@ -83,7 +83,7 @@ Entries that record a deliberate trade-off rather than a defect are marked *(des
 | 151 | A long timing-grid jump takes 1.7 s; the 1 s target is not met. |
 | 176 | In the window, a Run clears the "Runtime Error" mark its run error left; a faulting Step keeps it. |
 | 177 | A run error names the line after the faulting instruction (single-cycle), or the fetch PC's line (pipelines). |
-| 179 | Two tests still wait a fixed time for an update another thread or a timer delivers: `cache_tab_gui_test.cpp:151` (the cache tab's queued resync after a Run) and `stage_highlight_test.cpp:439` (the 100 ms wire off-timer). |
+| 179 | `stage_highlight_test.cpp:439` waits a fixed 250 ms for the circuit's 100 ms wire off-timer, so a stalled event loop could fail it. |
 | 175 | In the window, a breakpoint below the last instruction (a trailing comment or blank line) pauses at the first instruction. |
 | 10 | Ribbon buttons are not in the keyboard tab chain *(design limit)*. |
 | 11 | The window cannot be narrower than 849 px *(design limit)*. |

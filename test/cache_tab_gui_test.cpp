@@ -17,6 +17,8 @@
  */
 #include "processor/cache/cache.h"
 #include "processor/memory_controller.h"
+#include "cache_stats_test_support.h"
+#include "processor/memory_controller.h"
 #include "processor/processor_manager.h"
 #include "processor/processor_types.h"
 #include "ui/cache_tab/cache_config_widget.h"
@@ -148,8 +150,17 @@ struct CacheWindow
         QApplication::processEvents();
         run->trigger();
         const bool done = waitUntil([this] { return debug->isEnabled() && run->text() == "Run"; });
-        spin(50); // the queued stats update
-        return done;
+        return done && waitUntil([this] { return statsShown(); }); // the queued stats update
+    }
+
+    /// True once every level's panel shows its cache's counters (see
+    /// cache_stats_test_support.h): the stats arrive as queued events.
+    bool statsShown()
+    {
+        MemoryController *memory = manager->getMemoryController();
+        return test_support::cache_stats::shown(level("L1Config"), memory->getL1Cache()) &&
+               test_support::cache_stats::shown(level("L2Config"), memory->getL2Cache()) &&
+               test_support::cache_stats::shown(level("InstructionConfig"), memory->getInstructionCache());
     }
 
     QString field(const char *levelName, const char *edit)
@@ -178,6 +189,20 @@ void dm256(CacheWindow &w)
     w.configure("L1Config", 4, 0, 2, "Write Through", "Write No Allocate", "LRU");
 }
 } // namespace
+
+// ---- runSource() waits for the panels, not for a fixed time -----------------
+
+TEST(CacheTabStatsWait, SeesAPanelThatLagsTheCache)
+{
+    CacheWindow w;
+    ASSERT_TRUE(w.ready());
+    dm256(w);
+    ASSERT_TRUE(w.runSource(readExample("stride_1")));
+    EXPECT_TRUE(w.statsShown()) << "runSource returned before the panels showed the counters";
+    // A panel that has not caught up with its cache is what the wait looks for.
+    w.level("L1Config")->findChild<QLineEdit *>("missesLineEdit")->setText("0");
+    EXPECT_FALSE(w.statsShown());
+}
 
 // ---- Item 1: the hit rate is shown as a percentage --------------------------
 
