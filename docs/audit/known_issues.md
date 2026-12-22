@@ -7265,3 +7265,46 @@ in `code_generator.cpp`. An instruction whose first syntax in `instruction_synta
 `reg, imm(base)` prints that way; every other form is unchanged. Tests:
 `test/load_store_disassembly_test.cpp` (`LoadStoreDisassembly.*`), which also checks the
 text against `disassemble()` for each load, store and `jalr`.
+
+---
+
+## 179. FIXED (fix/flaky-timing-grid): Timing grid tests waited a fixed time for a deferred refresh
+
+**Fixed on `fix/flaky-timing-grid`.** CI on main failed once in 4,785 tests:
+`TimingGridWholeRun.IncrementalMatchesAFromScratchBuild`, "span 0..0 vs 1..1, step at
+cycle 1" (run 51073253022). The same tree had passed on PR #4. A Step, Undo or Redo runs
+on the UI thread and changes the trace at once, but the timing panel's grid follows two
+event-loop turns later: `processorStateChangedSignal` reaches
+`TimingGridPanel::scheduleRefresh` queued, and that posts `refresh()` with
+`QTimer::singleShot(0)` so a Run's many cycles cost one update. The test stepped, waited
+a fixed `spin(5)` and compared the grid with one built from the trace. On a busy machine
+one `processEvents()` pass can take all 5 ms with only the first turn done, and the grid
+is one cycle behind. Reproduced locally with the test run 200 times while the rest of the
+suite looped at `ctest -j 16` (24 hardware threads): 3 failures, two "span 0..0 vs 1..1"
+at cycle 1 and one "span 1..21 vs 1..20" after an Undo.
+
+The production design (a coalesced, deferred refresh) is intended; the tests were wrong.
+`test/timing_grid_test_support.h` adds `waitForGrid()`, which runs the event loop until
+the grid spans exactly the cycles the trace holds (on a single-cycle processor, until the
+grid is hidden and empty), and every timing grid test that read the grid, the explanation
+or the selection after a fixed wait now waits on that condition instead:
+`IncrementalMatchesAFromScratchBuild`, `RowsAreInFetchOrderForManyRunLengths` and
+`runToEnd()` in `timing_grid_whole_run_test.cpp`; `runToEnd()`, the Undo-trims-the-drawing
+test and the three `TimingGridExplainReset` tests in `timing_grid_gui_test.cpp`. The waits
+that remain there read state that is updated synchronously (`currentCycle()`, the
+Profiler's type table, the panel after `jumpFinished`, which follows a synchronous
+`refresh()`).
+
+**Still open, the same pattern elsewhere** (a fixed wait for an update another thread or a
+timer delivers):
+- `test/cache_tab_gui_test.cpp:151`, `runToEnd()`: `spin(50)` for the queued
+  `CacheTab::resyncLiveView` after a Run. The window's `runFinishedSlot` and the cache
+  tab's resync are two queued events from one emit on the worker; the test waits for the
+  first and then a fixed 50 ms for the second.
+- `test/stage_highlight_test.cpp:439`: `spin(250)` for the circuit's 100 ms wire
+  off-timer. It fails only if one `processEvents()` pass stalls through the 150 ms margin.
+Checked and safe: the `spin()` calls in `gui_run_smoke_test.cpp` (after "Resume" the
+worker has emitted nothing since the pause signal; Step, Undo and Redo update registers and
+status synchronously), `reset_race_test.cpp` (the spins provoke the race; the assertions
+hold however far the worker got), `state_race_test.cpp` (a 100 s step delay; a step that is
+allowed either side of the pause), and the counted `settle()` loops.
