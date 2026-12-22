@@ -13,6 +13,7 @@ Both targets are produced from a single configure step; you choose which one to 
 - Ninja
 - A GCC- or Clang-style compiler (coverage instrumentation requires this — see [Notes](#notes))
 - [`gcovr`](https://gcovr.com/) on your `PATH` (only required if configuring with `ENABLE_COVERAGE=ON`)
+- Noto Sans as the default sans-serif font (`fc-match sans-serif`; the `fonts-noto-core` package on Ubuntu). It is the default on Ubuntu 26.04 and Fedora. A few layout tests pin sizes measured with it: with DejaVu Sans, `ProfilerLayout.TheWindowsMinimumSizeIsNoLargerThanBefore` sees an 826-pixel-wide window instead of 762. CI checks the font before it builds.
 
 ## Configure, build and run (Linux)
 

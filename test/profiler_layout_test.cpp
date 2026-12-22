@@ -19,6 +19,7 @@
 
 #include <QApplication>
 #include <QHeaderView>
+#include <QFontInfo>
 #include <QLabel>
 #include <QAbstractItemDelegate>
 #include <QScrollBar>
@@ -127,6 +128,8 @@ TEST(ProfilerLayout, TheWindowsMinimumSizeIsNoLargerThanBefore)
     MainWindow window;
     window.show();
     settle();
-    EXPECT_LE(window.minimumSizeHint().width(), 762);
-    EXPECT_LE(window.minimumSizeHint().height(), 616);
+    // Measured with Noto Sans, the default sans-serif (docs/TESTING.md).
+    const std::string font = QFontInfo(window.font()).family().toStdString();
+    EXPECT_LE(window.minimumSizeHint().width(), 762) << "font: " << font;
+    EXPECT_LE(window.minimumSizeHint().height(), 616) << "font: " << font;
 }
