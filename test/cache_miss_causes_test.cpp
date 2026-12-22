@@ -15,7 +15,10 @@
 
 #include <gtest/gtest.h>
 
+#include <iterator>
+#include <ostream>
 #include <set>
+#include <string>
 
 using namespace Atlas;
 using namespace Atlas::test_support;
@@ -75,6 +78,13 @@ std::string programName(const char *path) // "cache_lab/stride_1.s" -> "stride_1
     std::string p = path;
     p             = p.substr(p.find('/') + 1);
     return p.substr(0, p.size() - 2);
+}
+
+/// What ctest shows for a case (CMake names a parameterized test by the value
+/// it prints): "matmul_ijk/dm256". gtest's own name for it is "matmul_ijk_dm256".
+void PrintTo(const MetricsMissCase &c, std::ostream *os)
+{
+    *os << programName(c.program) << "/" << c.config;
 }
 } // namespace
 
@@ -164,28 +174,36 @@ TEST(CacheMissCauses, AFullyAssociativeLruCacheHasNoConflictMisses)
     }
 }
 
-TEST(CacheMissCauses, TheSplitMatchesThePythonModel)
+// verification/metrics/gen_metrics_cases.py: cachemodel.py with a fully
+// associative LRU shadow, 9 programs x 7 configurations. One test per case, so
+// a slow runner spreads the 63 simulations over its cores instead of running
+// them in one process under the per-test timeout, and a failure names its case.
+static_assert(std::size(kMissCases) == 63, "the Python model's cases");
+
+class CacheMissCausesPythonModel : public ::testing::TestWithParam<MetricsMissCase>
 {
-    // verification/metrics/gen_metrics_cases.py: cachemodel.py with a fully
-    // associative LRU shadow, 9 programs x 7 configurations.
-    int checked = 0;
-    for (const MetricsMissCase &c : kMissCases)
-    {
-        uint64_t         misses = 0;
-        const MissCauses s      = causesOnRvss(programName(c.program),
-                                               configOf(c.sets, c.ways, c.lineBytes, c.fifo, c.writeBack,
-                                                        c.writeAllocate),
-                                               &misses);
-        const std::string where = std::string(c.program) + " " + c.config;
-        EXPECT_EQ(misses, c.misses) << where;
-        EXPECT_EQ(s.misses, c.misses) << where;
-        EXPECT_EQ(s.compulsory, c.compulsory) << where;
-        EXPECT_EQ(s.capacity, c.capacity) << where;
-        EXPECT_EQ(s.conflict, c.conflict) << where;
-        ++checked;
-    }
-    EXPECT_EQ(checked, 63);
+};
+
+TEST_P(CacheMissCausesPythonModel, TheSplitMatchesThePythonModel)
+{
+    const MetricsMissCase &c      = GetParam();
+    uint64_t               misses = 0;
+    const MissCauses       s      = causesOnRvss(programName(c.program),
+                                                 configOf(c.sets, c.ways, c.lineBytes, c.fifo, c.writeBack,
+                                                          c.writeAllocate),
+                                                 &misses);
+    const std::string where = std::string(c.program) + " " + c.config;
+    EXPECT_EQ(misses, c.misses) << where;
+    EXPECT_EQ(s.misses, c.misses) << where;
+    EXPECT_EQ(s.compulsory, c.compulsory) << where;
+    EXPECT_EQ(s.capacity, c.capacity) << where;
+    EXPECT_EQ(s.conflict, c.conflict) << where;
 }
+
+// ctest shows "matmul_ijk_dm256", the program and the configuration.
+INSTANTIATE_TEST_SUITE_P(Python3C, CacheMissCausesPythonModel, ::testing::ValuesIn(kMissCases),
+                         [](const ::testing::TestParamInfo<MetricsMissCase> &info)
+                         { return programName(info.param.program) + "_" + info.param.config; });
 
 // ---------------------------------------------------------------- the window
 
@@ -212,33 +230,55 @@ const PinnedRow kPinned[] = {
     {"2w256-lru-wb", "matmul_ijk", nullptr}, {"2w256-fifo-wb", "matmul_ijk", nullptr},
     {"2w256-lru", "matmul_ijk", "lru.lua"}, {"2w256-lru", "matmul_ijk", "fifo.lua"},
 };
+
+/// What ctest shows for a row: "dm256/stride_1", as for the lab-expected test.
+void PrintTo(const PinnedRow &r, std::ostream *os)
+{
+    *os << r.preset << "/" << r.program << (r.script ? std::string("/") + r.script : "");
+}
 } // namespace
 
-TEST(CacheMissCauses, OnEveryPinnedLabRowTheCausesAddUpToTheMisses)
+static_assert(std::size(kPinned) == 28, "the rows cache_lab_expected_test.cpp pins");
+
+// One test per row, for the same reasons as the Python model's cases above.
+class CacheMissCausesPinnedRow : public ::testing::TestWithParam<PinnedRow>
 {
-    static_assert(std::size(kPinned) == 28);
-    for (const PinnedRow &row : kPinned)
+};
+
+TEST_P(CacheMissCausesPinnedRow, TheCausesAddUpToTheMisses)
+{
+    const PinnedRow &row = GetParam();
+    CacheWindow      w;
+    ASSERT_TRUE(w.ready());
+    w.use(ProcessorType::RVSS);
+    ASSERT_TRUE(w.cacheTab->applyLabPreset(QString::fromUtf8(row.preset)));
+    if (row.script)
     {
-        CacheWindow w;
-        ASSERT_TRUE(w.ready());
-        w.use(ProcessorType::RVSS);
-        ASSERT_TRUE(w.cacheTab->applyLabPreset(QString::fromUtf8(row.preset)));
-        if (row.script)
-        {
-            const QString path =
-                QDir(QStringLiteral("../examples/custom-replacement-scripts")).absoluteFilePath(row.script);
-            emit w.level("L1Config")->customPolicyScriptSelectedSignal(path.toStdString());
-            QApplication::processEvents();
-        }
-        ASSERT_TRUE(w.runSource(readCacheLabExample(QString::fromUtf8(row.program))));
-        Cache *l1 = w.manager->getMemoryController()->getL1Cache();
-        const MissCauses s = w.cacheTab->liveObserver(CacheTab::L1)->state().causes;
-        const std::string where = std::string(row.preset) + " " + row.program + (row.script ? row.script : "");
-        EXPECT_EQ(s.misses, l1->getMissCount()) << where;
-        EXPECT_EQ(s.compulsory + s.capacity + s.conflict, l1->getMissCount()) << where;
-        EXPECT_EQ(w.field("L1Config", "missesLineEdit").toStdString(), std::to_string(l1->getMissCount())) << where;
+        const QString path =
+            QDir(QStringLiteral("../examples/custom-replacement-scripts")).absoluteFilePath(row.script);
+        emit w.level("L1Config")->customPolicyScriptSelectedSignal(path.toStdString());
+        QApplication::processEvents();
     }
+    ASSERT_TRUE(w.runSource(readCacheLabExample(QString::fromUtf8(row.program))));
+    Cache *l1 = w.manager->getMemoryController()->getL1Cache();
+    const MissCauses s = w.cacheTab->liveObserver(CacheTab::L1)->state().causes;
+    const std::string where = std::string(row.preset) + " " + row.program + (row.script ? row.script : "");
+    EXPECT_EQ(s.misses, l1->getMissCount()) << where;
+    EXPECT_EQ(s.compulsory + s.capacity + s.conflict, l1->getMissCount()) << where;
+    EXPECT_EQ(w.field("L1Config", "missesLineEdit").toStdString(), std::to_string(l1->getMissCount())) << where;
 }
+
+// ctest shows "dm256_stride_1", as the lab-expected test names the same rows.
+INSTANTIATE_TEST_SUITE_P(PinnedLab, CacheMissCausesPinnedRow, ::testing::ValuesIn(kPinned),
+                         [](const ::testing::TestParamInfo<PinnedRow> &info)
+                         {
+                             std::string label = std::string(info.param.preset) + "_" + info.param.program +
+                                                 (info.param.script ? std::string("_") + info.param.script : "");
+                             for (char &c : label)
+                                 if (c == '-' || c == '.')
+                                     c = '_';
+                             return label;
+                         });
 
 TEST(CacheMissCauses, TheLiveViewShowsTheSplitAndTheWindowKeepsItsSize)
 {
