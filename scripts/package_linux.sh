@@ -11,7 +11,7 @@
 # outside the repository. <version> is atlasVersion() with "+" made "-".
 #
 # A package is only as portable as the glibc it was built against: build the
-# release on the oldest distribution it must run on (CI uses ubuntu-22.04).
+# release on the oldest distribution it must run on (CI uses ubuntu-24.04).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -127,7 +127,7 @@ export NO_STRIP=${NO_STRIP:-1}
 # (0.15), which corrupts ELF files linked with packed relative relocations
 # (DT_RELR, the default on Fedora 44): they crash while loading. It uses
 # $PATCHELF instead when that is set; a patchelf on PATH is passed on.
-# Ubuntu 22.04, where CI builds, does not link with DT_RELR.
+# CI installs patchelf on the ubuntu-24.04 runner, so it is used there.
 if [ -z "${PATCHELF:-}" ] && command -v patchelf >/dev/null; then
     PATCHELF=$(command -v patchelf)
     export PATCHELF
@@ -149,7 +149,7 @@ if [ -z "${PATCHELF:-}" ]; then
         if readelf -d "$f" 2>/dev/null | grep -q '(RELR)'; then
             echo "package_linux: WARNING: bundled libraries use DT_RELR and were patched by" >&2
             echo "  linuxdeploy's own patchelf 0.15; the package will probably crash. Build on" >&2
-            echo "  Ubuntu 22.04 (as CI does), or set PATCHELF to a newer patchelf." >&2
+            echo "  install patchelf (as CI does), or set PATCHELF to a newer patchelf." >&2
             break
         fi
     done

@@ -61,6 +61,7 @@ The packages appear on [the Releases page](https://github.com/asishreddymallu/At
 - **CI:** run 45406566957 on `final/package` (commit 92534aa) built, packaged and smoke-checked (`check_package`) the AppImage and the tar.gz on ubuntu-22.04, and the Windows zip on windows-latest.
 - **By hand, on Fedora 44:** the Linux artifacts of that run passed `scripts/check_package.sh` (AppImage and tar.gz). The AppImage was opened, `examples/scheduler/load_use_original.s` ran on the 5-stage forwarding model in 11 cycles, and the Processor tab, the Profiler tab and Help > About were looked at.
 - **Windows:** the zip was built and checked by CI only; nobody has run it by hand. The executable is not code-signed, so Windows may show a warning on first run.
+- The Linux packages are built on ubuntu-24.04, so they need glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or later.
 - There is no installer and no macOS build.
 - Building the package on Fedora 44 itself needs a newer patchelf (see the comment in `scripts/package_linux.sh`). The CI package is not affected.
 

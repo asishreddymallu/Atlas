@@ -9,11 +9,10 @@ name: Packages
 
 on:
   push:
-    branches:
-      - final/package
-      - final/submission
     tags:
       - 'v*'
+  # By hand from the Actions tab, to build and check the packages of a
+  # branch before tagging it; only a tag publishes a Release.
   workflow_dispatch:
 
 permissions:
@@ -25,8 +24,9 @@ env:
 
 jobs:
   linux:
-    # The oldest supported runner: the package needs this glibc or newer.
-    runs-on: ubuntu-22.04
+    # The package needs this runner's glibc (2.39) or newer. ubuntu-22.04 is
+    # the oldest image GitHub still offers, but it is next to be retired.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -36,7 +36,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build g++-12 libgl1-mesa-dev libegl1 \
+          sudo apt-get install -y ninja-build patchelf libgl1-mesa-dev libegl1 \
             libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
             libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
             libfontconfig1 libdbus-1-3
@@ -51,11 +51,8 @@ jobs:
           cache: true
 
       - name: Build and package
-        env:
-          # GCC 12: fuller C++20 than 22.04's default GCC 11, and its
-          # libstdc++ is the one 22.04 itself ships.
-          CC: gcc-12
-          CXX: g++-12
+        # The image's own GCC 13 and libstdc++. scripts/package_linux.sh uses
+        # the patchelf installed above, not linuxdeploy's older one.
         run: scripts/package_linux.sh
 
       - name: Check the AppImage
@@ -128,7 +125,7 @@ jobs:
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [linux, windows]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
@@ -145,8 +142,9 @@ jobs:
           body: |
             Atlas, a RISC-V assembly simulator for learning programming and microarchitecture.
             Each package holds the application, the command line `atlas-cli` and `examples/`.
+            What changed: https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md
 
-            - `Atlas-<version>-x86_64.AppImage` (Linux x86_64): `chmod +x Atlas-*.AppImage`, then run it.
+            - `Atlas-<version>-x86_64.AppImage` (Linux x86_64, glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or later): `chmod +x Atlas-*.AppImage`, then run it.
             - `Atlas-<version>-linux-x86_64.tar.gz` (Linux x86_64, for machines without FUSE): extract it, then run `./atlas` in the extracted folder.
             - `Atlas-<version>-windows-x64.zip` (Windows x64): unzip it, then run `bin\Atlas.exe`. The executable is not code-signed, so Windows may show a warning on first run.
 
